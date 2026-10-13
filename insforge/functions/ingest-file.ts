@@ -3,7 +3,9 @@
  *
  * POST /functions/ingest-file
  * Authorization: Bearer <token de un usuario con sesión iniciada>
- * Body: multipart/form-data con `file` (.pdf, .doc o .docx) y `source` opcional (por defecto, el nombre del archivo).
+ * Body: { "filename": string, "content_base64": string, "source"?: string } con un .pdf, .doc o .docx
+ * (JSON y no multipart: el runtime de las edge functions no entrega bien el cuerpo multipart).
+ * `source` es opcional (por defecto, el nombre del archivo).
  *
  * Envía el archivo al servicio MarkItDown (`MARKITDOWN_URL/convert`), que devuelve el contenido en Markdown,
  * y lo ingesta en el RAG llamando a la edge function `ingest` con el mismo token del usuario.
@@ -40,30 +42,38 @@ export default async function (req: Request): Promise<Response> {
     return json({ error: 'No autorizado: inicia sesión y envía tu token de acceso.' }, 401);
   }
 
-  let form: FormData;
+  let body: Record<string, unknown>;
   try {
-    form = await req.formData();
+    body = await req.json();
   } catch {
-    return json({ error: 'El cuerpo debe ser multipart/form-data con el campo `file`.' }, 400);
+    return json({ error: 'El cuerpo debe ser JSON con `filename` y `content_base64`.' }, 400);
   }
 
-  const file = form.get('file');
-  if (!(file instanceof File)) {
-    return json({ error: '`file` es obligatorio.' }, 400);
+  const filename = typeof body.filename === 'string' ? body.filename.trim() : '';
+  const content = typeof body.content_base64 === 'string' ? body.content_base64 : '';
+  if (!filename || !content) {
+    return json({ error: '`filename` y `content_base64` son obligatorios.' }, 400);
   }
-  const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : '';
+  const extension = filename.includes('.') ? filename.split('.').pop()!.toLowerCase() : '';
   if (!ALLOWED_EXTENSIONS.includes(extension)) {
     return json({ error: `Tipo de archivo no permitido. Usa: ${ALLOWED_EXTENSIONS.join(', ')}.` }, 415);
   }
-  if (file.size === 0) {
+
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
+  } catch {
+    return json({ error: '`content_base64` no es base64 válido.' }, 400);
+  }
+  if (bytes.length === 0) {
     return json({ error: 'El archivo está vacío.' }, 400);
   }
-  if (file.size > MAX_FILE_BYTES) {
+  if (bytes.length > MAX_FILE_BYTES) {
     return json({ error: `El archivo supera el máximo de ${MAX_FILE_BYTES / 1_000_000} MB.` }, 413);
   }
+  const file = new File([bytes], filename);
 
-  const rawSource = form.get('source');
-  const source = (typeof rawSource === 'string' && rawSource.trim() ? rawSource.trim() : file.name).trim();
+  const source = (typeof body.source === 'string' && body.source.trim() ? body.source.trim() : filename).trim();
   if (source.length > MAX_SOURCE_CHARS) {
     return json({ error: `\`source\` no puede superar ${MAX_SOURCE_CHARS} caracteres.` }, 400);
   }
@@ -79,8 +89,8 @@ export default async function (req: Request): Promise<Response> {
       headers: { Authorization: authorization, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: markdown, source }),
     });
-    const body = await ingestResponse.json().catch(() => ({ error: 'Respuesta inválida de ingest.' }));
-    return json(ingestResponse.ok ? { ...body, markdown_chars: markdown.length } : body, ingestResponse.status);
+    const result = await ingestResponse.json().catch(() => ({ error: 'Respuesta inválida de ingest.' }));
+    return json(ingestResponse.ok ? { ...result, markdown_chars: markdown.length } : result, ingestResponse.status);
   } catch (error) {
     console.error('ingest-file failed', error);
     return json({ error: error instanceof Error ? error.message : 'Error inesperado.' }, 502);

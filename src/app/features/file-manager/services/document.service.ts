@@ -12,7 +12,7 @@ import { needsConversion, validateFile } from '../utils/file-rules';
 
 /** Edge function `ingest`: recibe `{ text, source }`, genera los chunks y sus embeddings. */
 export const INGEST_URL = `${API_CONFIG.baseUrl}/functions/ingest`;
-/** Edge function `ingest-file`: recibe un PDF/Word (multipart `file`), lo convierte a Markdown y lo ingesta. */
+/** Edge function `ingest-file`: recibe un PDF/Word en base64 (`{ filename, content_base64, source }`), lo convierte a Markdown y lo ingesta. */
 export const INGEST_FILE_URL = `${API_CONFIG.baseUrl}/functions/ingest-file`;
 /** Edge function `delete-document`: recibe `{ source }` y borra todos los chunks de ese documento. */
 export const DELETE_DOCUMENT_URL = `${API_CONFIG.baseUrl}/functions/delete-document`;
@@ -82,10 +82,15 @@ export class DocumentService {
 
       this.uploadsState.update((items) => [...items, item]);
       const request$ = needsConversion(file.name)
-        ? this.http.post(INGEST_FILE_URL, fileForm(file), {
-            reportProgress: true,
-            observe: 'events',
-          })
+        ? from(fileToBase64(file)).pipe(
+            switchMap((content) =>
+              this.http.post(
+                INGEST_FILE_URL,
+                { filename: file.name, content_base64: content, source: file.name },
+                { reportProgress: true, observe: 'events' },
+              ),
+            ),
+          )
         : from(file.text()).pipe(
             switchMap((text) =>
               this.http.post(
@@ -165,11 +170,13 @@ export class DocumentService {
   }
 }
 
-function fileForm(file: File): FormData {
-  const form = new FormData();
-  form.append('file', file, file.name);
-  form.append('source', file.name);
-  return form;
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
 }
 
 function errorMessage(error: unknown, fallback: string): string {

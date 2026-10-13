@@ -29,4 +29,15 @@
       <router-outlet />
     </section>
   </mat-sidenav-content>
+
+  <!-- Vista previa del HTML generado por el agente -->
+  <mat-sidenav
+    position="end"
+    class="preview-drawer"
+    [mode]="isDesktop() ? 'side' : 'over'"
+    [opened]="preview.artifact() !== null"
+    (closedStart)="preview.close()"
+  >
+    <app-html-preview />
+  </mat-sidenav>
 </mat-sidenav-container>

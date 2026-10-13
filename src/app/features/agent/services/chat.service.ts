@@ -5,6 +5,8 @@ import { Observable, catchError, map, of, shareReplay, tap } from 'rxjs';
 import { API_CONFIG } from '../../../core/config/api.config';
 import { AuthService } from '../../../core/services/auth.service';
 import { Chat, ChatGroup, ChatMessage, ChatRole } from '../models/chat.model';
+import { parseMessageContent } from '../utils/message-content';
+import { HtmlPreviewService } from './html-preview.service';
 
 const TITLE_MAX_LENGTH = 40;
 const CHATS_PAGE_SIZE = 50;
@@ -46,6 +48,7 @@ interface AskResponse {
 export class ChatService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
+  private readonly preview = inject(HtmlPreviewService);
   private readonly chatsState = signal<Chat[]>([]);
   private readonly loadingMessageIds = signal<ReadonlySet<string>>(new Set());
   private loadedFor: string | null = null;
@@ -139,8 +142,14 @@ export class ChatService {
     this.http.post<AskResponse>(ASK_URL, { question: content, ...(remoteId && { chat_id: remoteId }) }).subscribe({
       next: ({ answer, chat }) => {
         this.patchChat(chatId, { remoteId: chat.id });
-        this.appendMessage(chatId, createMessage('assistant', answer));
+        const reply = createMessage('assistant', answer);
+        this.appendMessage(chatId, reply);
         this.setPending(chatId, false);
+        // Si la respuesta trae un documento HTML, se muestra de inmediato en el visualizador.
+        const html = parseMessageContent(reply.id, answer).find((part) => part.type === 'html');
+        if (html) {
+          this.preview.open(html.artifact);
+        }
       },
       error: (error: unknown) => {
         this.appendMessage(chatId, createMessage('assistant', replyError(error)));

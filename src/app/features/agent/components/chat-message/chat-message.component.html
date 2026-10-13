@@ -6,7 +6,26 @@
   <div class="flex gap-3">
     <app-avatar icon="auto_awesome" variant="accent" />
     <div class="flex-1 min-w-0">
-      <div class="message-text line-height-3 pt-2">{{ message().content }}</div>
+      @for (part of parts(); track $index) {
+        @if (part.type === 'text') {
+          <div class="message-text line-height-3 pt-2">{{ part.text }}</div>
+        } @else {
+          <button
+            [matButton]="activeArtifactId() === part.artifact.id ? 'filled' : 'tonal'"
+            type="button"
+            class="app-button-multiline w-full mt-2"
+            (click)="open(part.artifact)"
+          >
+            <div class="flex align-items-center gap-3 w-full">
+              <mat-icon class="flex-shrink-0">web</mat-icon>
+              <div class="flex flex-column gap-1 min-w-0">
+                <span class="font-semibold">{{ part.artifact.title }}</span>
+                <span class="text-sm font-normal">Abrir vista previa</span>
+              </div>
+            </div>
+          </button>
+        }
+      }
       <div class="flex mt-1 -ml-2">
         <button
           matIconButton

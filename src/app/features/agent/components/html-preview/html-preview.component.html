@@ -1,0 +1,38 @@
+@if (artifact(); as item) {
+  <div class="flex flex-column h-full surface-card">
+    <div class="flex align-items-center gap-1 pl-3 pr-2 py-2 border-bottom-1 surface-border">
+      <mat-icon class="text-primary flex-shrink-0">web</mat-icon>
+      <span class="flex-1 min-w-0 font-semibold white-space-nowrap overflow-hidden text-overflow-ellipsis">
+        {{ item.title }}
+      </span>
+      <button matIconButton type="button" aria-label="Copiar código" [matTooltip]="copied() ? 'Copiado' : 'Copiar código'" (click)="copy()">
+        <mat-icon>{{ copied() ? 'check' : 'content_copy' }}</mat-icon>
+      </button>
+      <button matIconButton type="button" aria-label="Descargar HTML" matTooltip="Descargar HTML" (click)="download()">
+        <mat-icon>download</mat-icon>
+      </button>
+      <button matIconButton type="button" aria-label="Cerrar vista previa" matTooltip="Cerrar" (click)="close()">
+        <mat-icon>close</mat-icon>
+      </button>
+    </div>
+
+    <div class="px-3 py-2">
+      <mat-button-toggle-group
+        hideSingleSelectionIndicator
+        aria-label="Modo de visualización"
+        [value]="view()"
+        (change)="view.set($event.value)"
+      >
+        <mat-button-toggle value="preview">Vista previa</mat-button-toggle>
+        <mat-button-toggle value="code">Código</mat-button-toggle>
+      </mat-button-toggle-group>
+    </div>
+
+    @if (view() === 'preview') {
+      <!-- Sin allow-same-origin: el HTML generado no puede leer la sesión ni el almacenamiento de la app. -->
+      <iframe #frame class="preview-frame flex-1 w-full border-none" title="Vista previa" sandbox="allow-scripts allow-popups"></iframe>
+    } @else {
+      <pre class="flex-1 min-h-0 m-0 p-3 overflow-auto text-sm surface-ground"><code>{{ item.html }}</code></pre>
+    }
+  </div>
+}

@@ -1,0 +1,12 @@
+/* Visualizador del HTML generado: ocupa toda la pantalla en mobile y un panel lateral en desktop. */
+.preview-drawer {
+  width: 100vw;
+}
+
+@media (min-width: 992px) {
+  .preview-drawer {
+    width: 50%;
+    min-width: 28rem;
+    max-width: 60rem;
+  }
+}

@@ -18,6 +18,7 @@ const EMBEDDING_MODEL = 'openai/text-embedding-3-small';
 const DEFAULT_CHAT_MODEL = 'openai/gpt-4o-mini';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 const MATCH_COUNT = 5;
+const MAX_ANSWER_TOKENS = 12000;
 const MAX_QUESTION_CHARS = 2000;
 const EXCERPT_CHARS = 240;
 const TITLE_CHARS = 60;
@@ -28,7 +29,9 @@ const SYSTEM_PROMPT = `Eres un asistente que responde preguntas usando ÚNICAMEN
 Reglas:
 - Usa solo los fragmentos del contexto. No uses conocimiento propio ni inventes datos.
 - Si la respuesta no está en el contexto, responde exactamente: "${NOT_FOUND_ANSWER}" y nada más.
-- Responde en español, de forma clara y concisa.`;
+- Responde en español, de forma clara y concisa.
+- Si el usuario pide una presentación, diapositivas, un dashboard, un gráfico, una tabla, una infografía o cualquier otra forma de visualizar datos, responde con una o dos frases de introducción y UN solo documento HTML completo dentro de un bloque de código \`\`\`html ... \`\`\`. No escribas nada después del bloque.
+- Requisitos del HTML: autocontenido (<!doctype html>, <title> descriptivo, CSS en <style> y JS en <script>), responsive, de diseño cuidado, con textos en español y datos tomados solo del contexto. Sin formularios ni peticiones de red; si necesitas una librería (p. ej. Chart.js) cárgala solo desde cdn.jsdelivr.net o cdnjs.cloudflare.com. Las presentaciones deben ser diapositivas navegables con botones y con las flechas del teclado.`;
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -204,6 +207,7 @@ async function createAnswer(
     {
       model,
       temperature: 0,
+      max_tokens: MAX_ANSWER_TOKENS,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: `Contexto:\n${context}\n\nPregunta: ${question}` },
