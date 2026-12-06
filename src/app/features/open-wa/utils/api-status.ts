@@ -4,7 +4,7 @@ export interface ApiStatusView {
   label: string;
   /** Símbolo de Material Symbols. */
   icon: string;
-  /** `ok` = conectada, `warn` = en proceso o requiere acción, `error` = no puede enviar. */
+  /** `ok` = conectada (se muestra en verde); `warn` (en proceso) y `error` no pueden enviar (en rojo). */
   tone: 'ok' | 'warn' | 'error';
 }
 
@@ -15,6 +15,7 @@ const STATUS_VIEWS: Record<WhatsappApiStatus, ApiStatusView> = {
   qr_ready: { label: 'Escanear QR', icon: 'qr_code_2', tone: 'warn' },
   created: { label: 'Detenida', icon: 'pause_circle', tone: 'warn' },
   unknown: { label: 'Sin verificar', icon: 'help', tone: 'warn' },
+  action_required: { label: 'Requiere acción', icon: 'warning', tone: 'warn' },
   disconnected: { label: 'Desconectada', icon: 'link_off', tone: 'error' },
   failed: { label: 'Con error', icon: 'error', tone: 'error' },
   unreachable: { label: 'Sin respuesta', icon: 'cloud_off', tone: 'error' },

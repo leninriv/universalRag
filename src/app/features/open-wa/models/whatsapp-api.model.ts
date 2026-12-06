@@ -6,17 +6,18 @@ export type WhatsappApiStatus =
   | 'authenticating'
   | 'ready'
   | 'disconnected'
+  /** WhatsApp pide algo al usuario (p. ej. una restricción de la cuenta). */
+  | 'action_required'
   | 'failed'
   /** El servidor OpenWA no respondió en la última comprobación. */
   | 'unreachable'
   /** Aún no se ha comprobado. */
   | 'unknown';
 
-/** API de WhatsApp registrada (una sesión de OpenWA). La API key nunca llega al navegador. */
+/** API de WhatsApp: una sesión del servidor OpenWA (su URL y su API key son secrets del servidor). */
 export interface WhatsappApi {
   id: string;
   name: string;
-  base_url: string;
   session_id: string;
   enabled: boolean;
   status: WhatsappApiStatus;
@@ -24,14 +25,6 @@ export interface WhatsappApi {
   status_checked_at: string | null;
   last_error: string | null;
   created_at: string;
-}
-
-/** Datos del formulario de alta/edición. En edición, `api_key` vacía = no cambiar. */
-export interface WhatsappApiInput {
-  name: string;
-  base_url: string;
-  session_id: string;
-  api_key: string;
 }
 
 /** Ritmo y franja de envío por defecto (hora local de `timezone`). */

@@ -1,0 +1,68 @@
+<h2 mat-dialog-title>Nueva sesión de WhatsApp</h2>
+
+@if (api(); as session) {
+  <mat-dialog-content class="flex flex-column align-items-center gap-3 text-center">
+    @if (error(); as message) {
+      <div class="app-callout app-callout-error w-full text-left" role="alert">
+        <mat-icon>error</mat-icon>
+        <span>{{ message }}</span>
+      </div>
+    }
+
+    <app-api-status-chip [status]="session.status" />
+
+    @if (connected()) {
+      <p class="m-0">
+        «{{ session.name }}» ya puede enviar mensajes{{ session.phone ? ' desde el ' + session.phone : '' }}.
+      </p>
+    } @else if (qr(); as image) {
+      <img [src]="image" width="264" height="264" class="border-round" alt="Código QR para vincular WhatsApp" />
+      <p class="m-0 text-color-secondary line-height-3">
+        En el teléfono abre WhatsApp, entra a <strong>Dispositivos vinculados</strong> y elige
+        <strong>Vincular un dispositivo</strong> para escanear este código.
+      </p>
+    } @else {
+      <mat-progress-spinner mode="indeterminate" diameter="40" aria-label="Preparando el código QR" />
+      <p class="m-0 text-color-secondary">{{ session.last_error || 'Preparando el código QR…' }}</p>
+    }
+  </mat-dialog-content>
+
+  <mat-dialog-actions align="end">
+    <button matButton type="button" mat-dialog-close>{{ connected() ? 'Listo' : 'Cerrar' }}</button>
+  </mat-dialog-actions>
+} @else {
+  <form (ngSubmit)="create()">
+    <mat-dialog-content class="flex flex-column gap-1">
+      @if (error(); as message) {
+        <div class="app-callout app-callout-error mb-2" role="alert">
+          <mat-icon>error</mat-icon>
+          <span>{{ message }}</span>
+        </div>
+      }
+
+      <mat-form-field appearance="outline">
+        <mat-label>Nombre de la sesión</mat-label>
+        <input
+          matInput
+          name="name"
+          maxlength="50"
+          placeholder="ventas-1"
+          autocomplete="off"
+          cdkFocusInitial
+          [ngModel]="name()"
+          (ngModelChange)="name.set($event)"
+          required
+        />
+        <mat-hint>De 3 a 50 letras, números o guiones (sin espacios).</mat-hint>
+      </mat-form-field>
+    </mat-dialog-content>
+
+    <mat-dialog-actions align="end">
+      <button matButton type="button" mat-dialog-close [disabled]="creating()">Cancelar</button>
+      <button matButton="filled" type="submit" [showProgress]="creating()" [disabled]="!valid() || creating()">
+        <mat-progress-spinner progressIndicator mode="indeterminate" diameter="20" />
+        Crear y mostrar QR
+      </button>
+    </mat-dialog-actions>
+  </form>
+}

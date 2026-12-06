@@ -13,6 +13,12 @@ describe('api-status', () => {
     }
   });
 
+  it('solo ready es "ok" (verde): cualquier otro estado se muestra en rojo', () => {
+    for (const status of ['created', 'initializing', 'qr_ready', 'authenticating', 'action_required', 'disconnected', 'failed', 'unreachable', 'unknown']) {
+      expect(apiStatusView(status).tone).not.toBe('ok');
+    }
+  });
+
   it('trata un estado desconocido como "Sin verificar"', () => {
     expect(apiStatusView('algo-nuevo').label).toBe('Sin verificar');
   });

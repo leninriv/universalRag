@@ -6,7 +6,7 @@
   <div class="p-3 md:p-4 flex flex-column gap-3">
     <mat-card appearance="outlined">
       <mat-card-header class="align-items-center justify-content-between">
-        <mat-card-title>Sesiones registradas</mat-card-title>
+        <mat-card-title>Sesiones de WhatsApp</mat-card-title>
         <div class="flex align-items-center gap-1">
           <button
             matIconButton
@@ -23,8 +23,8 @@
             }
           </button>
           <button matButton="filled" type="button" (click)="add()">
-            <mat-icon>add</mat-icon>
-            Nueva API
+            <mat-icon svgIcon="whatsapp" />
+            + Sesión
           </button>
         </div>
       </mat-card-header>
@@ -37,25 +37,25 @@
         }
 
         @if (service.loading()) {
-          <div class="flex flex-column gap-3 py-2" aria-label="Cargando APIs">
+          <div class="flex flex-column gap-3 py-2" aria-label="Cargando sesiones">
             @for (width of skeletonRows; track $index) {
               <div class="app-skeleton" [style.width.%]="width"></div>
             }
           </div>
         } @else if (service.apis().length === 0) {
           <p class="m-0 py-4 text-center text-color-secondary">
-            Aún no hay APIs registradas. Agrega una sesión de OpenWA para poder enviar mensajes.
+            No hay sesiones en el servidor OpenWA. Crea una con «+ Sesión» para poder enviar mensajes.
           </p>
         } @else {
           <div class="overflow-x-auto">
             <table mat-table [dataSource]="service.apis()" class="w-full">
               <ng-container matColumnDef="name">
-                <th mat-header-cell *matHeaderCellDef>API</th>
+                <th mat-header-cell *matHeaderCellDef>Sesión</th>
                 <td mat-cell *matCellDef="let api">
                   <div class="font-medium">{{ api.name }}</div>
-                  <div class="text-sm text-color-secondary">
-                    {{ api.session_id }}{{ api.phone ? ' · ' + api.phone : '' }}
-                  </div>
+                  @if (api.phone) {
+                    <div class="text-sm text-color-secondary">{{ api.phone }}</div>
+                  }
                 </td>
               </ng-container>
 
@@ -90,19 +90,18 @@
               <ng-container matColumnDef="actions">
                 <th mat-header-cell *matHeaderCellDef class="text-right"></th>
                 <td mat-cell *matCellDef="let api" class="text-right">
-                  <button matIconButton type="button" [matMenuTriggerFor]="menu" [attr.aria-label]="'Acciones de ' + api.name">
-                    <mat-icon>more_vert</mat-icon>
-                  </button>
-                  <mat-menu #menu="matMenu">
-                    <button mat-menu-item type="button" (click)="edit(api)">
-                      <mat-icon>edit</mat-icon>
-                      <span>Editar</span>
-                    </button>
-                    <button mat-menu-item type="button" (click)="remove(api)">
+                  @if (!canSend(api.status)) {
+                    <button
+                      matIconButton
+                      type="button"
+                      matTooltip="Eliminar sesión"
+                      [attr.aria-label]="'Eliminar ' + api.name"
+                      [disabled]="removing() === api.id"
+                      (click)="remove(api)"
+                    >
                       <mat-icon>delete</mat-icon>
-                      <span>Eliminar</span>
                     </button>
-                  </mat-menu>
+                  }
                 </td>
               </ng-container>
 

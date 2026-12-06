@@ -1,32 +1,34 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatDialog } from '@angular/material/dialog';
-import { MatIconModule } from '@angular/material/icon';
-import { MatMenuModule } from '@angular/material/menu';
+import { MatIconModule, MatIconRegistry } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { DomSanitizer } from '@angular/platform-browser';
 import { filter, interval } from 'rxjs';
 
 import { httpErrorMessage } from '../../../../core/utils/http-error';
 import { TopbarContentDirective } from '../../../../layout/topbar/topbar-content.directive';
 import { ConfirmDialogComponent, ConfirmDialogData } from '../../../../shared/components/confirm-dialog/confirm-dialog.component';
-import { ApiFormDialogComponent, ApiFormDialogData } from '../../components/api-form-dialog/api-form-dialog.component';
 import { ApiStatusChipComponent } from '../../components/api-status-chip/api-status-chip.component';
 import { OpenWaTabsComponent } from '../../components/open-wa-tabs/open-wa-tabs.component';
 import { SendSettingsFormComponent } from '../../components/send-settings-form/send-settings-form.component';
+import { SessionDialogComponent } from '../../components/session-dialog/session-dialog.component';
 import { WhatsappApi } from '../../models/whatsapp-api.model';
 import { WhatsappApiService } from '../../services/whatsapp-api.service';
+import { canSend } from '../../utils/api-status';
+import { WHATSAPP_ICON_SVG } from '../../utils/whatsapp-icon';
 
-/** Cada cuánto se consulta a OpenWA el estado de las sesiones mientras la pantalla está abierta. */
+/** Cada cuánto se vuelve a pedir a OpenWA la lista de sesiones mientras la pantalla está abierta. */
 const REFRESH_EVERY_MS = 45_000;
 
-/** APIs de WhatsApp registradas: alta, edición, baja, estado de cada sesión y ajustes de envío. */
+/** Sesiones del servidor OpenWA (conectadas o no): estado, alta con QR, baja de las no conectadas y ajustes de envío. */
 @Component({
   selector: 'app-apis-page',
   imports: [
@@ -34,7 +36,6 @@ const REFRESH_EVERY_MS = 45_000;
     MatButtonModule,
     MatCardModule,
     MatIconModule,
-    MatMenuModule,
     MatProgressSpinnerModule,
     MatSlideToggleModule,
     MatTableModule,
@@ -55,11 +56,14 @@ export class ApisPageComponent {
 
   protected readonly columns = ['name', 'status', 'checked', 'enabled', 'actions'];
   protected readonly skeletonRows = [35, 28, 40];
+  protected readonly canSend = canSend;
+  /** Id de la sesión que se está eliminando (su botón queda deshabilitado). */
+  protected readonly removing = signal<string | null>(null);
 
   constructor() {
-    this.service.load();
+    inject(MatIconRegistry).addSvgIconLiteral('whatsapp', inject(DomSanitizer).bypassSecurityTrustHtml(WHATSAPP_ICON_SVG));
     this.service.loadSettings();
-    // El listado sale de la base de datos; el estado real se consulta a OpenWA al abrir y cada tanto.
+    // La lista de sesiones se pide a OpenWA al abrir la pantalla y cada tanto.
     this.service.refresh();
     interval(REFRESH_EVERY_MS)
       .pipe(
@@ -70,48 +74,43 @@ export class ApisPageComponent {
   }
 
   protected add(): void {
-    this.dialog.open<ApiFormDialogComponent, ApiFormDialogData, WhatsappApi>(ApiFormDialogComponent, {
-      data: {},
-      width: '32rem',
-      maxWidth: '95vw',
-    });
-  }
-
-  protected edit(api: WhatsappApi): void {
-    this.dialog.open<ApiFormDialogComponent, ApiFormDialogData, WhatsappApi>(ApiFormDialogComponent, {
-      data: { api },
-      width: '32rem',
-      maxWidth: '95vw',
-    });
+    this.dialog.open(SessionDialogComponent, { width: '26rem', maxWidth: '95vw' });
   }
 
   protected toggle(api: WhatsappApi, enabled: boolean): void {
     this.service.update(api.id, { enabled }).subscribe({
       error: (error: unknown) => {
         // Se vuelve a pintar el interruptor con el valor real.
-        this.service.load();
-        this.snackBar.open(httpErrorMessage(error, 'No se pudo actualizar la API.'), 'Cerrar', { duration: 5000 });
+        this.service.refresh();
+        this.snackBar.open(httpErrorMessage(error, 'No se pudo actualizar la sesión.'), 'Cerrar', { duration: 5000 });
       },
     });
   }
 
+  /** Solo se ofrece para las sesiones que no están conectadas; el servidor lo vuelve a comprobar. */
   protected remove(api: WhatsappApi): void {
     this.dialog
       .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
         data: {
-          title: '¿Eliminar API?',
-          message: `Se eliminará «${api.name}». Los envíos en curso dejarán de usarla.`,
+          title: '¿Eliminar sesión?',
+          message: `Se eliminará «${api.name}» de esta lista y del servidor OpenWA. No se puede deshacer.`,
           confirmLabel: 'Eliminar',
           destructive: true,
         },
       })
       .afterClosed()
       .pipe(filter(Boolean))
-      .subscribe(() =>
+      .subscribe(() => {
+        this.removing.set(api.id);
         this.service.remove(api.id).subscribe({
-          error: (error: unknown) =>
-            this.snackBar.open(httpErrorMessage(error, 'No se pudo eliminar la API.'), 'Cerrar', { duration: 5000 }),
-        }),
-      );
+          next: () => this.removing.set(null),
+          error: (error: unknown) => {
+            this.removing.set(null);
+            // Si se conectó mientras tanto, el servidor lo rechaza: se trae su estado actual.
+            this.service.refresh();
+            this.snackBar.open(httpErrorMessage(error, 'No se pudo eliminar la sesión.'), 'Cerrar', { duration: 5000 });
+          },
+        });
+      });
   }
 }

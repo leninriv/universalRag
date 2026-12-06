@@ -15,8 +15,9 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     label: 'Módulos',
     items: [
-      { label: 'Agent', icon: 'forum', route: '/agent' },
-      { label: 'FileManager', icon: 'folder', route: '/file-manager' },
+      // Ocultos temporalmente (sus rutas están comentadas en app.routes.ts).
+      // { label: 'Agent', icon: 'forum', route: '/agent' },
+      // { label: 'FileManager', icon: 'folder', route: '/file-manager' },
       { label: 'OpenWa', icon: 'chat', route: '/open-wa' },
     ],
   },

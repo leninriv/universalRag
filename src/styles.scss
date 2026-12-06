@@ -2,6 +2,7 @@
  * Estilos globales.
  * Tema de Angular Material (M3) y variantes globales reutilizables. PrimeFlex (solo utilidades de layout) se carga en angular.json.
  */
+@use 'sass:map';
 @use '@angular/material' as mat;
 
 /*
@@ -43,6 +44,8 @@ html.app-dark {
   --highlight-bg: var(--mat-sys-secondary-container);
   --highlight-text-color: var(--mat-sys-on-secondary-container);
   --border-radius: var(--mat-sys-corner-medium);
+  /* El tema M3 no trae un color de "éxito": verde de la paleta de Material con los tonos que usa `primary` (40 claro / 80 oscuro). */
+  --app-success: light-dark(#{map.get(mat.$green-palette, 40)}, #{map.get(mat.$green-palette, 80)});
   --font-family: 'Inter', 'Inter var', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -180,6 +183,17 @@ body {
       outline-color: var(--mat-sys-error),
       label-text-color: var(--mat-sys-error),
       with-icon-icon-color: var(--mat-sys-error),
+    )
+  );
+}
+
+/* Chip en verde (p. ej. sesión "Conectada"). Uso: <mat-chip class="app-chip-success"> */
+.mat-mdc-chip.app-chip-success {
+  @include mat.chips-overrides(
+    (
+      outline-color: var(--app-success),
+      label-text-color: var(--app-success),
+      with-icon-icon-color: var(--app-success),
     )
   );
 }

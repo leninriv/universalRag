@@ -4,12 +4,12 @@ import { MatIconModule } from '@angular/material/icon';
 
 import { apiStatusView } from '../../utils/api-status';
 
-/** Estado de una API de WhatsApp: etiqueta, ícono y color según la sesión de OpenWA. */
+/** Estado de una API de WhatsApp: verde si la sesión está conectada, rojo si no. */
 @Component({
   selector: 'app-api-status-chip',
   imports: [MatChipsModule, MatIconModule],
   template: `
-    <mat-chip [class.app-chip-error]="view().tone === 'error'" [highlighted]="view().tone === 'ok'" disableRipple>
+    <mat-chip [class.app-chip-success]="view().tone === 'ok'" [class.app-chip-error]="view().tone !== 'ok'" disableRipple>
       <mat-icon matChipAvatar>{{ view().icon }}</mat-icon>
       {{ view().label }}
     </mat-chip>

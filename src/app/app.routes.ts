@@ -14,16 +14,18 @@ export const routes: Routes = [
     component: AppLayoutComponent,
     canActivate: [authGuard],
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'agent' },
-      {
-        path: 'agent',
-        loadChildren: () => import('./features/agent/agent.routes').then((m) => m.AGENT_ROUTES),
-      },
-      {
-        path: 'file-manager',
-        loadChildren: () =>
-          import('./features/file-manager/file-manager.routes').then((m) => m.FILE_MANAGER_ROUTES),
-      },
+      { path: '', pathMatch: 'full', redirectTo: 'open-wa' },
+      // Módulos Agent y FileManager ocultos temporalmente: descomentar para reactivarlos
+      // (y sus items en layout/navigation.ts; el inicio volvía a 'agent').
+      // {
+      //   path: 'agent',
+      //   loadChildren: () => import('./features/agent/agent.routes').then((m) => m.AGENT_ROUTES),
+      // },
+      // {
+      //   path: 'file-manager',
+      //   loadChildren: () =>
+      //     import('./features/file-manager/file-manager.routes').then((m) => m.FILE_MANAGER_ROUTES),
+      // },
       {
         path: 'open-wa',
         loadChildren: () => import('./features/open-wa/open-wa.routes').then((m) => m.OPEN_WA_ROUTES),

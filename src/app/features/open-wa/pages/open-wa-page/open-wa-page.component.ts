@@ -189,9 +189,8 @@ export class OpenWaPageComponent {
   protected readonly sendError = signal<string | null>(null);
 
   constructor() {
-    this.apiService.load();
     this.apiService.loadSettings();
-    // Estado real de las sesiones: solo se pueden elegir las conectadas.
+    // Las sesiones se piden a OpenWA al abrir el módulo: solo se pueden elegir las conectadas.
     this.apiService.refresh();
   }
 

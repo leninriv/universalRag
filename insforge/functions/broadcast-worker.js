@@ -22,7 +22,8 @@
  * Failover: si una sesión se cae, su mensaje vuelve a la cola sin gastar intento y la API queda
  * `disconnected`/`unreachable`/`failed`; las demás APIs siguen tomando mensajes.
  *
- * Secrets: API_KEY, INSFORGE_BASE_URL, WORKER_SECRET y, opcional, WORKER_BUDGET_MS (por defecto 20000).
+ * Secrets: API_KEY, INSFORGE_BASE_URL, WORKER_SECRET, OPENWA_URL y OPENWA_API_KEY (el único servidor OpenWA,
+ * el mismo de `whatsapp-apis`) y, opcional, WORKER_BUDGET_MS (por defecto 20000).
  */
 
 /** Cliente con la API key de administrador (equivale a createAdminClient del SDK, que este runtime no inyecta). */
@@ -48,8 +49,13 @@ async function handler(req) {
   const apiKey = Deno.env.get('API_KEY');
   const baseUrl = Deno.env.get('INSFORGE_BASE_URL');
   const secret = Deno.env.get('WORKER_SECRET');
-  if (!apiKey || !baseUrl || !secret) {
-    return json({ error: 'Faltan los secrets API_KEY, INSFORGE_BASE_URL o WORKER_SECRET.' }, 500);
+  // Todas las sesiones son del mismo servidor OpenWA: su conexión sale de los secrets, no de la tabla.
+  const server = {
+    base_url: (Deno.env.get('OPENWA_URL') ?? '').trim().replace(/\/+$/, ''),
+    api_key: Deno.env.get('OPENWA_API_KEY'),
+  };
+  if (!apiKey || !baseUrl || !secret || !server.base_url || !server.api_key) {
+    return json({ error: 'Faltan los secrets API_KEY, INSFORGE_BASE_URL, WORKER_SECRET, OPENWA_URL u OPENWA_API_KEY.' }, 500);
   }
   if (!safeEqual(req.headers.get('x-worker-secret') ?? '', secret)) {
     return json({ error: 'No autorizado.' }, 401);
@@ -59,21 +65,21 @@ async function handler(req) {
   const deadline = Date.now() + budgetMs;
   try {
     await rpc(db, 'wa_sweep');
-    await refreshStatuses(db);
+    await refreshStatuses(db, server);
     const pending = await rpc(db, 'wa_pending');
     if (!pending?.queued || !pending.in_window) {
       return json({ ok: true, queued: pending?.queued ?? 0, in_window: pending?.in_window ?? false, processed: 0 });
     }
     const { data: apis, error } = await db.database
       .from('whatsapp_apis')
-      .select('id, name, base_url, session_id, api_key')
+      .select('id, name, session_id')
       .eq('enabled', true)
       .eq('status', 'ready');
     if (error) {
       throw new Error(error.message);
     }
     const stats = { sent: 0, unconfirmed: 0, rejected: 0, failed: 0, requeued: 0 };
-    await Promise.all((apis ?? []).map((api) => runApi(db, api, deadline, stats)));
+    await Promise.all((apis ?? []).map((api) => runApi(db, { ...api, ...server }, deadline, stats)));
     await rpc(db, 'wa_sweep');
     return json({ ok: true, queued: pending.queued, in_window: true, apis: apis?.length ?? 0, ...stats });
   }
@@ -163,16 +169,16 @@ async function sendText(api, phone, text) {
 // Estado de las sesiones
 // ---------------------------------------------------------------------------
 /** Consulta `GET /api/sessions/{id}` de cada API habilitada y guarda el estado. */
-async function refreshStatuses(db) {
+async function refreshStatuses(db, server) {
   const { data, error } = await db.database
     .from('whatsapp_apis')
-    .select('id, name, base_url, session_id, api_key')
+    .select('id, name, session_id')
     .eq('enabled', true);
   if (error) {
     throw new Error(error.message);
   }
   await Promise.all((data ?? []).map(async (api) => {
-    const columns = await checkSession(api);
+    const columns = await checkSession({ ...api, ...server });
     await db.database.from('whatsapp_apis').update(columns).eq('id', api.id);
   }));
 }
