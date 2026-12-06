@@ -1,5 +1,5 @@
 /**
- * Edge function `delete-document` (Deno, InsForge).
+ * Edge function `delete-document` (runtime de funciones de InsForge OSS: JavaScript plano, `module.exports`, sin `import`).
  *
  * POST /functions/delete-document
  * Authorization: Bearer <token de un usuario con sesión iniciada>
@@ -8,24 +8,24 @@
  * Elimina de public.documents todos los chunks del `source` indicado (el documento completo).
  * Responde { source, deleted_chunks }; 404 si no existía ningún chunk con ese `source`.
  */
-import { createAdminClient, createClient } from 'npm:@insforge/sdk@1.5.2';
 
+/** Cliente con la API key de administrador (equivale a createAdminClient del SDK, que este runtime no inyecta). */
+function adminClient({ baseUrl, apiKey }) {
+  return createClient({ baseUrl, accessToken: apiKey, isServerMode: true });
+}
 const MAX_SOURCE_CHARS = 300;
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
-
-export default async function (req: Request): Promise<Response> {
+async function handler(req) {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
   if (req.method !== 'POST') {
     return json({ error: 'Método no permitido. Usa POST.' }, 405);
   }
-
   const apiKey = Deno.env.get('API_KEY');
   const baseUrl = Deno.env.get('INSFORGE_BASE_URL');
   if (!apiKey || !baseUrl) {
@@ -34,21 +34,19 @@ export default async function (req: Request): Promise<Response> {
   if (!(await isLoggedIn(req, baseUrl))) {
     return json({ error: 'No autorizado: inicia sesión y envía tu token de acceso.' }, 401);
   }
-
-  let body: Record<string, unknown>;
+  let body;
   try {
     body = await req.json();
-  } catch {
+  }
+  catch {
     return json({ error: 'El cuerpo debe ser JSON.' }, 400);
   }
-
   const source = typeof body.source === 'string' ? body.source.trim() : '';
   if (!source || source.length > MAX_SOURCE_CHARS) {
     return json({ error: `\`source\` es obligatorio (máx. ${MAX_SOURCE_CHARS} caracteres).` }, 400);
   }
-
   try {
-    const db = createAdminClient({ baseUrl, apiKey });
+    const db = adminClient({ baseUrl, apiKey });
     const { data, error } = await db.database.from('documents').delete().eq('source', source).select('id');
     if (error) {
       throw new Error(`No se pudo eliminar el documento: ${error.message}`);
@@ -57,13 +55,13 @@ export default async function (req: Request): Promise<Response> {
       return json({ error: `No existe un documento con source «${source}».` }, 404);
     }
     return json({ source, deleted_chunks: data.length });
-  } catch (error) {
+  }
+  catch (error) {
     console.error('delete-document failed', error);
     return json({ error: error instanceof Error ? error.message : 'Error inesperado.' }, 502);
   }
 }
-
-async function isLoggedIn(req: Request, baseUrl: string): Promise<boolean> {
+async function isLoggedIn(req, baseUrl) {
   const header = req.headers.get('Authorization') ?? '';
   const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
   if (!token) {
@@ -72,10 +70,11 @@ async function isLoggedIn(req: Request, baseUrl: string): Promise<boolean> {
   const { data } = await createClient({ baseUrl, accessToken: token }).auth.getCurrentUser();
   return Boolean(data?.user?.id);
 }
-
-function json(body: unknown, status = 200): Response {
+function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
 }
+
+module.exports = handler;

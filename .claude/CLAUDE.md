@@ -69,6 +69,16 @@ Aplicación Angular 22 (standalone) con **Angular Material 22** (Material 3) com
 | `<app-recipient-table>` | `features/open-wa/components/recipient-table` | Destinatarios con checkbox (`[(selected)]` = Set de ids), "seleccionar todos" sobre lo filtrado, buscador en todas las columnas y paginación. |
 | `<app-message-editor>` | `features/open-wa/components/message-editor` | Mensaje con variables `{{Columna}}`: botones para insertarlas, contador, vista previa con un destinatario y aviso de variables desconocidas. |
 | `spreadsheet.ts` / `recipients.ts` / `limits.ts` | `features/open-wa/utils` | Lectura local de XLSX/XLS/CSV con SheetJS (`readWorkbook()`, `readSheet()`, `guessPhoneColumn()`); destinatarios sin vacíos ni duplicados (`buildRecipients()`), `renderMessage()`, `unknownVariables()`; límites (10 MB, 5.000 filas, 4.096 caracteres). `limits.ts` no importa `xlsx`. |
+| `WhatsappApiService` | `features/open-wa/services/whatsapp-api.service.ts` | APIs de WhatsApp (sesiones de OpenWA): `apis`, `settings`, `load()`, `refresh()` (consulta el estado real), `create/update/remove/test()`, `updateSettings()`. La API key nunca llega al navegador. |
+| `<app-api-status-chip>` / `api-status.ts` | `features/open-wa/components/api-status-chip` / `utils` | Chip del estado de una sesión (`ready` = Conectada; error en rojo). `apiStatusView()`, `canSend()`. |
+| `<app-open-wa-tabs>` | `features/open-wa/components/open-wa-tabs` | Pestañas del módulo (Nuevo envío / APIs); el contenido de la página va dentro. |
+| `<app-send-settings-form>` | `features/open-wa/components/send-settings-form` | Espera base + aleatorio (segundos) y franja horaria diaria por defecto. |
+| `ApiFormDialogComponent` | `features/open-wa/components/api-form-dialog` | Alta/edición de una API (URL, Session ID, API key) con "Probar conexión". |
+| `BroadcastService` | `features/open-wa/services/broadcast.service.ts` | Envíos masivos en el servidor: `create()` (RPC `create_broadcast`, mensajes ya personalizados), `list()`, `get()`, `messages()` (historial paginado con filtros), `allMessages()` (exportar), `act()` (pause/resume/cancel/retry_failed). |
+| `<app-send-plan>` | `features/open-wa/components/send-plan` | Paso "APIs y ritmo" del wizard: APIs conectadas elegibles, espera base + aleatorio y estimación de duración. |
+| `<app-status-chip>` | `features/open-wa/components/status-chip` | Chip del estado de un envío (`kind="job"`) o de un mensaje (`kind="message"`). `broadcast-status.ts`, `broadcast-plan.ts` (`estimateSeconds()`, `formatDuration()`) y `csv.ts` (`toCsv()`, `downloadText()`) están en `features/open-wa/utils`. |
+| `.app-button-selected` | `src/styles.scss` | `matButton="outlined"` en estado seleccionado (contadores usados como filtro). |
+| `httpErrorMessage()` | `core/utils/http-error.ts` | Mensaje `{ error }` de las edge functions o uno de respaldo. |
 
 ## Arquitectura
 
@@ -81,7 +91,7 @@ src/app/
     auth/            Login (ruta /login, pública)
     agent/           Chat estilo ChatGPT (rutas /agent y /agent/:chatId)
     file-manager/    Carga de documentos + listado de la base de conocimiento (ruta /file-manager)
-    open-wa/         Wizard de envío masivo por WhatsApp desde un Excel/CSV (ruta /open-wa)
+    open-wa/         Wizard de envío masivo por WhatsApp desde un Excel/CSV (ruta /open-wa) y registro de APIs/sesiones de OpenWA (ruta /open-wa/apis)
 ```
 
 - Cada módulo es independiente y se carga con lazy loading desde `app.routes.ts` (`features/<modulo>/<modulo>.routes.ts`). Un módulo no importa nada de otro módulo; lo compartido va a `shared/`.
@@ -93,12 +103,13 @@ src/app/
 - Los módulos de Angular Material se importan en el array `imports` de cada componente (`MatButtonModule`, `MatIconModule`, …).
 - Textos de la UI en español.
 
-## Backend (InsForge)
+## Backend (InsForge propio)
 
-El backend es [InsForge](https://insforge.dev), proyecto **universalRag** (`project_id` 017d3d66-0eae-4147-ab79-ce65956d2cec), ya vinculado a este directorio.
+El backend es una instancia **InsForge OSS autoalojada** en nuestro servidor: `https://insforge.admin.ocatgon.dpdns.org` (ya no se usa la nube de InsForge). La URL está en `API_CONFIG.baseUrl` (`core/config/api.config.ts`).
 
 - Para tareas de backend usa la CLI (`npx insforge …`, instalada como devDependency) y las skills de InsForge (`insforge-cli`, `insforge`, `insforge-debug`, `insforge-integrations`) en lugar de adivinar la API.
-- Credenciales: la CLI lee `.insforge/project.json` (ignorado por git). Nunca copies keys al código ni las subas al repositorio.
+- Vincular este directorio al servidor: `npx insforge link --api-base-url https://insforge.admin.ocatgon.dpdns.org --api-key <API key de administrador>`. La CLI guarda los datos en `.insforge/project.json` (ignorado por git); los scripts de `insforge/scripts/` leen de ahí `oss_host`.
+- Credenciales: nunca copies keys al código ni las subas al repositorio (`.insforge/` y `.mcp.json` están en `.gitignore`).
 - El frontend solo está conectado al backend en el **login** (HTTP directo). No agregues `@insforge/sdk`, `.env.local` ni otras llamadas al backend en `src/` hasta que se pida explícitamente.
 
 ### RAG
@@ -106,11 +117,24 @@ El backend es [InsForge](https://insforge.dev), proyecto **universalRag** (`proj
 | Pieza | Ubicación | Notas |
 | --- | --- | --- |
 | Tabla `public.documents` + `match_documents()` | `migrations/` | `embedding vector(1536)` (text-embedding-3-small), índice HNSW coseno. `score` = similitud coseno. RLS activo y sin privilegios para `anon`/`authenticated`: solo se accede vía edge functions. |
-| Edge function `ingest` | `insforge/functions/ingest.ts` | Solo usuarios con sesión iniciada (el anon key y la API key se rechazan). Chunks de ≤500 tokens (`cl100k_base`) con 100 de overlap respetando oraciones; re-ingestar un `source` reemplaza sus chunks. |
-| Edge function `ingest-file` | `insforge/functions/ingest-file.ts` | JSON `{ filename, content_base64, source? }` (.pdf/.doc/.docx, ≤10 MB; no multipart porque el runtime no lo entrega). Lo envía a `MARKITDOWN_URL/convert` (header `X-API-Key: MARKITDOWN_API_KEY`, responde Markdown) y lo ingesta llamando a `ingest` con el token del usuario. |
-| Edge function `ask` | `insforge/functions/ask.ts` | Solo usuarios con sesión iniciada (el anon key y la API key se rechazan). Top 5 chunks → LLM (`OPENROUTER_CHAT_MODEL`, hoy `deepseek/deepseek-v4.1-flash`); si no está en el contexto responde "No tengo esa información en mis documentos". Siempre guarda pregunta y respuesta en el chat del usuario (`chat_id` opcional; sin él crea uno). |
+| Edge function `ingest` | `insforge/functions/ingest.js` | Solo usuarios con sesión iniciada (el anon key y la API key se rechazan). Chunks de ≤500 tokens con 100 de overlap respetando oraciones (los tokens se **estiman** a 3 caracteres/token: el runtime no permite cargar el tokenizador `cl100k_base`); re-ingestar un `source` reemplaza sus chunks. |
+| Edge function `ingest-file` | `insforge/functions/ingest-file.js` | JSON `{ filename, content_base64, source? }` (.pdf/.doc/.docx, ≤10 MB; no multipart porque el runtime no lo entrega). Lo envía a `MARKITDOWN_URL/convert` (header `X-API-Key: MARKITDOWN_API_KEY`, responde Markdown) y lo ingesta llamando a `ingest` con el token del usuario. |
+| Edge function `ask` | `insforge/functions/ask.js` | Solo usuarios con sesión iniciada (el anon key y la API key se rechazan). Top 5 chunks → LLM (`OPENROUTER_CHAT_MODEL`, hoy `deepseek/deepseek-v4.1-flash`); si no está en el contexto responde "No tengo esa información en mis documentos". Siempre guarda pregunta y respuesta en el chat del usuario (`chat_id` opcional; sin él crea uno). |
 | RPC `list_documents()` | `migrations/20261005000748_create-list-documents.sql` | Cualquier usuario autenticado. Un elemento por `source`: `[{ source, uploaded_at }]`, más recientes primero. `SECURITY DEFINER` para no abrir `documents` (texto y embeddings) a los clientes. Paginación con `?limit=&offset=`. |
 | Prueba end-to-end | `insforge/scripts/test-rag.sh` | Ingesta `insforge/samples/nebula-logistica.txt` y hace una pregunta presente y otra ausente. Requiere `INSFORGE_USER_TOKEN` o `INSFORGE_TEST_EMAIL`/`INSFORGE_TEST_PASSWORD`. |
+
+### Envío masivo por WhatsApp (OpenWA, varias sesiones)
+
+El envío lo hace el servidor (cola + worker); el navegador solo crea el envío y consulta el progreso, así que se puede cerrar la página. Las APIs son sesiones de un servidor OpenWA (`GET /api/sessions/{id}`: `ready` = conectada).
+
+| Pieza | Ubicación | Notas |
+| --- | --- | --- |
+| Tablas `whatsapp_apis`, `whatsapp_settings` | `migrations/20261206000000_create-whatsapp-apis.sql` | URL, Session ID y **API key** por API (cerradas para los clientes; la key nunca sale del servidor). Ajustes: espera base + aleatorio (def. 8 s + 0–7 s) y franja diaria (def. 08:00–20:00, America/Guayaquil). RPC `list_whatsapp_apis()` y `get_whatsapp_settings()`. |
+| Tablas `broadcast_jobs`, `broadcast_messages` + RPC | `migrations/20261206000100_create-whatsapp-broadcasts.sql` | RPC de clientes (siempre del usuario en sesión): `create_broadcast`, `list_broadcast_jobs`, `get_broadcast_job`, `list_broadcast_messages`, `set_broadcast_status`. RPC del worker (solo `project_admin`): `wa_claim_message`, `wa_finish_message`, `wa_pending`, `wa_sweep`. Estados de mensaje: `queued → sending → sent / unconfirmed (OpenWA 5xx) / rejected / failed / cancelled`. |
+| Edge function `whatsapp-apis` | `insforge/functions/whatsapp-apis.js` | Acciones `create/update/delete/test/refresh/update-settings`. Valida la sesión contra OpenWA antes de guardar y bloquea URLs internas. Cualquier usuario autenticado puede gestionar APIs (no hay rol admin). |
+| Edge function `broadcast-worker` | `insforge/functions/broadcast-worker.js` | La invoca un schedule cada minuto con el header `x-worker-secret` (secret `WORKER_SECRET`). Cada API conectada toma el siguiente mensaje (no hay preasignación → si una cae, las demás absorben la cola), lo envía y espera base + aleatorio (reloj en `whatsapp_apis.next_send_at`). Solo envía dentro de la franja. |
+
+Despliegue de esta parte: aplicar las dos migraciones, desplegar `whatsapp-apis` y `broadcast-worker`, crear el secret `WORKER_SECRET` y el schedule (ver cabecera de `broadcast-worker.ts`).
 
 ### Historial de chats
 
@@ -130,17 +154,18 @@ Endpoints (todos con `Authorization: Bearer <token del usuario>`):
 - Borrar: `DELETE /api/database/records/chats?id=eq.<id>`
 - Documentos ingestados: `POST /api/database/rpc/list_documents` (opcional `?limit=20&offset=0`)
 
-- Desplegar una función: `npx -y @insforge/cli functions deploy <slug> --file insforge/functions/<slug>.ts`. Cada función es un solo archivo (no pueden importarse entre sí).
-- Endpoints: `https://fkk6yt6n.us-east.insforge.app/functions/<slug>`.
-- Las funciones leen `API_KEY`, `INSFORGE_BASE_URL`, `OPENROUTER_API_KEY` y `OPENROUTER_CHAT_MODEL` de los secrets del proyecto.
-- La organización está en plan free: el Model Gateway de InsForge y su memoria de agente no están disponibles. `OPENROUTER_API_KEY` es una key propia de OpenRouter.
+- Desplegar una función: `npx insforge functions deploy <slug> --file insforge/functions/<slug>.js`. Cada función es un solo archivo **JavaScript plano** (no pueden importarse entre sí).
+- **Runtime de funciones (InsForge OSS):** el servidor ejecuta el código con `new Function` en un worker sin permisos de `import`. Por eso las funciones usan `module.exports = handler`, **sin `import`, sin TypeScript y sin `export default`**; el servidor inyecta `createClient`, `Deno.env.get` (solo los secrets del proyecto), `encodeBase64` y `decodeBase64`. No existe `createAdminClient`: cada función define `adminClient()` = `createClient({ baseUrl, accessToken: API_KEY, isServerMode: true })`. Cada ejecución se corta a los 60 s. Antes de desplegar, probar el archivo en local cargándolo con `new Function('exports', 'module', 'createClient', 'Deno', …)`.
+- Endpoints: `https://insforge.admin.ocatgon.dpdns.org/functions/<slug>`.
+- Las funciones leen sus secrets del servidor (`npx insforge secrets add <KEY> <valor>`): `API_KEY` (key de administrador del servidor), `INSFORGE_BASE_URL` (URL a la que llega el runtime de las funciones; hoy la pública), `OPENROUTER_API_KEY`, `OPENROUTER_CHAT_MODEL`, `MARKITDOWN_URL` y `MARKITDOWN_API_KEY` (`ingest-file`) y `WORKER_SECRET` (`broadcast-worker`). `OPENROUTER_API_KEY` es una key propia de OpenRouter (no se usa el Model Gateway de InsForge).
+- Puesta en marcha en un servidor nuevo: vincular (arriba), aplicar las migraciones en orden (`npx insforge db migrations up`; la de RAG necesita la extensión `vector` de Postgres), crear los secrets, desplegar todas las funciones de `insforge/functions/` y crear el schedule del worker.
 
 @../AGENTS.md
 
 ## Estado actual
 
-- Agent: `ChatService` guarda los chats en memoria pero historial y respuestas son reales: `POST /functions/ask` `{ question, chat_id? }`. El primer mensaje de un chat va sin `chat_id` y el servidor devuelve `chat.id` (se guarda en `Chat.remoteId`); los siguientes lo envían. El historial es real: `ChatService.ensureChatsLoaded()` (guard y página) lista con `POST /functions/list-chats` (`insforge/functions/list-chats.ts`, paginado con `page_size`/`before_cursor`, botón "Ver más") y `loadMessages()` trae los mensajes del chat al abrirlo con la RPC `get_chat_messages` (solo la última página de 100). Ya no hay chats de ejemplo; renombrar/borrar chats sigue sin conectarse.
-- Login **real** con InsForge vía HTTP (`AuthService` → `POST /api/auth/sessions`, sin `@insforge/sdk`); `API_CONFIG.baseUrl` es la URL del proyecto. No hay refresh token: al vencer el access token (`exp` del JWT) se vuelve al login. El proyecto exige verificar el correo (`require_email_verification`). El resto del frontend (chats, ask) sigue sin conectarse.
-- FileManager **real**: `DocumentService` lista con `POST /api/database/rpc/list_documents` (solo `source` + `uploaded_at`) y sube con `POST /functions/ingest` `{ text, source }` (lee el archivo como texto en el navegador; re-subir el mismo nombre lo reemplaza). txt/md/csv (≤200 KB) se leen como texto y van a `ingest`; pdf/doc/docx (≤10 MB) se suben en base64 (JSON) a `POST /functions/ingest-file`, que los convierte a Markdown con MarkItDown. Eliminar pide confirmación y llama a `POST /functions/delete-document` `{ source }` (`insforge/functions/delete-document.ts`, borra todos los chunks del `source`). No existen endpoints de descargar ni reprocesar. XLSX sigue sin soportarse.
-- OpenWa **real**: el Excel/CSV se lee en el navegador con SheetJS (`xlsx`, instalado desde `cdn.sheetjs.com` porque el paquete de npm está desactualizado). Pasos: archivo (con selector de hoja), columna de teléfono (radio, preseleccionada si el nombre lo sugiere), destinatarios y mensaje. El front personaliza cada mensaje y los envía **uno a uno, esperando 1 s entre cada uno** (`WhatsappService.sendText()` → `POST /functions/send-whatsapp` `{ phone, text }`, `insforge/functions/send-whatsapp.ts`: solo con sesión; deja solo dígitos, cambia el 0 inicial por 593 y agrega `@c.us`; un 5xx de la API externa se trata como enviado). Muestra progreso y al final enviados/fallidos. TODO: mover el envío a una cola en el backend. Los teléfonos van tal cual vienen en la celda; los duplicados se detectan ignorando espacios, guiones, puntos y paréntesis.
+- Agent: `ChatService` guarda los chats en memoria pero historial y respuestas son reales: `POST /functions/ask` `{ question, chat_id? }`. El primer mensaje de un chat va sin `chat_id` y el servidor devuelve `chat.id` (se guarda en `Chat.remoteId`); los siguientes lo envían. El historial es real: `ChatService.ensureChatsLoaded()` (guard y página) lista con `POST /functions/list-chats` (`insforge/functions/list-chats.js`, paginado con `page_size`/`before_cursor`, botón "Ver más") y `loadMessages()` trae los mensajes del chat al abrirlo con la RPC `get_chat_messages` (solo la última página de 100). Ya no hay chats de ejemplo; renombrar/borrar chats sigue sin conectarse.
+- Login **real** con InsForge vía HTTP (`AuthService` → `POST /api/auth/sessions`, sin `@insforge/sdk`); `API_CONFIG.baseUrl` es la URL del proyecto. No hay refresh token: al vencer el access token (`exp` del JWT) se vuelve al login. El servidor propio no exige verificar el correo (`requireEmailVerification: false`). El resto del frontend (chats, ask) sigue sin conectarse.
+- FileManager **real**: `DocumentService` lista con `POST /api/database/rpc/list_documents` (solo `source` + `uploaded_at`) y sube con `POST /functions/ingest` `{ text, source }` (lee el archivo como texto en el navegador; re-subir el mismo nombre lo reemplaza). txt/md/csv (≤200 KB) se leen como texto y van a `ingest`; pdf/doc/docx (≤10 MB) se suben en base64 (JSON) a `POST /functions/ingest-file`, que los convierte a Markdown con MarkItDown. Eliminar pide confirmación y llama a `POST /functions/delete-document` `{ source }` (`insforge/functions/delete-document.js`, borra todos los chunks del `source`). No existen endpoints de descargar ni reprocesar. XLSX sigue sin soportarse.
+- OpenWa **real**: el Excel/CSV se lee en el navegador con SheetJS (`xlsx`, instalado desde `cdn.sheetjs.com` porque el paquete de npm está desactualizado). Pasos: archivo (con selector de hoja), columna de teléfono (radio, preseleccionada si el nombre lo sugiere), destinatarios, mensaje y **APIs y ritmo** (APIs conectadas + espera base/aleatorio). Al enviar, el front personaliza cada mensaje y llama a la RPC `create_broadcast`; el servidor los envía (ver "Envío masivo por WhatsApp") y la app abre `/open-wa/envios/:id` con el progreso real (se actualiza cada 5 s mientras el envío sigue activo). Pantallas: `/open-wa` (nuevo envío), `/open-wa/envios` (mis envíos), `/open-wa/envios/:id` (avance, estado por API, historial con filtros, pausar/reanudar/cancelar/reintentar fallidos, exportar CSV) y `/open-wa/apis` (APIs y ajustes). Los teléfonos van tal cual vienen en la celda; los duplicados se detectan ignorando espacios, guiones, puntos y paréntesis.
 - Las opciones "Perfil" y "Configuración" del menú de usuario aún no tienen acción.

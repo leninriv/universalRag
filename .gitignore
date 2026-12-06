@@ -57,3 +57,9 @@ Thumbs.db
 .roo
 .trae
 .windsurf
+
+# Configuración local del cliente MCP de InsForge (contiene un API key)
+.mcp.json
+
+# InsForge & AI agent skills
+.claude

@@ -1,0 +1,64 @@
+<div class="flex flex-column gap-3">
+  <section>
+    <h3 class="m-0 mb-2 text-base font-semibold">APIs que enviarán</h3>
+    @if (enabledApis().length === 0) {
+      <div class="app-callout app-callout-error" role="alert">
+        <mat-icon>error</mat-icon>
+        <span>
+          No hay APIs activas. <a routerLink="/open-wa/apis">Registra o activa una sesión de OpenWA</a> para poder enviar.
+        </span>
+      </div>
+    } @else {
+      <div class="flex flex-column gap-1">
+        @for (api of enabledApis(); track api.id) {
+          <div class="flex align-items-center gap-2 flex-wrap">
+            <mat-checkbox [checked]="selected().has(api.id)" [disabled]="!canSend(api.status)" (change)="toggled.emit(api.id)">
+              <span class="font-medium">{{ api.name }}</span>
+              <span class="text-sm text-color-secondary">{{ api.phone ? ' · ' + api.phone : '' }}</span>
+            </mat-checkbox>
+            <app-api-status-chip [status]="api.status" />
+          </div>
+        }
+      </div>
+      @if (selected().size === 0) {
+        <div class="app-callout app-callout-error mt-2" role="alert">
+          <mat-icon>error</mat-icon>
+          <span>Ninguna API está conectada. Escanea el QR en OpenWA o espera a que se reconecten.</span>
+        </div>
+      } @else if (selected().size < enabledApis().length) {
+        <p class="m-0 mt-2 text-sm text-color-secondary">
+          Las APIs que no están conectadas no se pueden elegir; el envío no las usará.
+        </p>
+      }
+    }
+  </section>
+
+  <section>
+    <h3 class="m-0 mb-2 text-base font-semibold">Espera entre mensajes</h3>
+    <div class="grid">
+      <div class="col-12 md:col-6">
+        <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+          <mat-label>Espera base (segundos)</mat-label>
+          <input matInput type="number" min="1" max="600" step="1" [ngModel]="baseSeconds()" (ngModelChange)="baseSeconds.set($event)" />
+        </mat-form-field>
+      </div>
+      <div class="col-12 md:col-6">
+        <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+          <mat-label>Aleatorio extra (0 a N segundos)</mat-label>
+          <input matInput type="number" min="0" max="600" step="1" [ngModel]="jitterSeconds()" (ngModelChange)="jitterSeconds.set($event)" />
+        </mat-form-field>
+      </div>
+    </div>
+    <p class="m-0 mt-2 text-color-secondary line-height-3">
+      Cada API espera entre <strong>{{ baseSeconds() }} s</strong> y <strong>{{ baseSeconds() + jitterSeconds() }} s</strong>
+      entre un mensaje y el siguiente.
+      @if (selected().size > 0 && count() > 0) {
+        Con {{ selected().size }} {{ selected().size === 1 ? 'API' : 'APIs' }}, los
+        {{ count().toLocaleString('es') }} mensajes tardarían unos <strong>{{ estimate() }}</strong>
+        @if (settings(); as s) {
+          (solo se envía de {{ s.window_start }} a {{ s.window_end }}, {{ s.timezone }})
+        }.
+      }
+    </p>
+  </section>
+</div>

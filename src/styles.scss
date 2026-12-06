@@ -167,6 +167,12 @@ body {
   }
 }
 
+/* Botón outlined "seleccionado" (p. ej. contador usado como filtro). Uso: <button matButton="outlined" class="app-button-selected"> */
+.mat-mdc-outlined-button.app-button-selected {
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+}
+
 /* Chip con colores de error (p. ej. estado "Error"). Uso: <mat-chip class="app-chip-error"> */
 .mat-mdc-chip.app-chip-error {
   @include mat.chips-overrides(

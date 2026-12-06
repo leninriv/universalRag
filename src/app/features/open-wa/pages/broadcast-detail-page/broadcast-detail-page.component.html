@@ -1,0 +1,240 @@
+<ng-template appTopbarContent>
+  <h1 class="m-0 text-lg font-semibold white-space-nowrap overflow-hidden text-overflow-ellipsis">
+    {{ job()?.name ?? 'Envío' }}
+  </h1>
+</ng-template>
+
+<app-open-wa-tabs>
+  <div class="p-3 md:p-4 flex flex-column gap-3">
+    <a matButton routerLink="/open-wa/envios" class="align-self-start">
+      <mat-icon>arrow_back</mat-icon>
+      Mis envíos
+    </a>
+
+    @if (error(); as message) {
+      <div class="app-callout app-callout-error" role="alert">
+        <mat-icon>error</mat-icon>
+        <span>{{ message }}</span>
+      </div>
+    }
+
+    @if (job(); as j) {
+      <!-- Avance y acciones -->
+      <mat-card appearance="outlined">
+        <mat-card-content class="flex flex-column gap-3">
+          <div class="flex flex-column md:flex-row md:align-items-center justify-content-between gap-3">
+            <div class="flex align-items-center gap-3 flex-wrap">
+              <app-status-chip kind="job" [status]="j.status" />
+              <span class="text-color-secondary">
+                Creado {{ j.created_at | date: 'dd/MM/yyyy HH:mm' }} · espera {{ j.base_delay_ms / 1000 }}–{{ (j.base_delay_ms + j.jitter_ms) / 1000 }} s por API
+              </span>
+            </div>
+            <div class="flex align-items-center gap-2 flex-wrap">
+              @if (canPause()) {
+                <button matButton="outlined" type="button" [disabled]="acting()" (click)="run('pause')">
+                  <mat-icon>pause</mat-icon>
+                  Pausar
+                </button>
+              }
+              @if (canResume()) {
+                <button matButton="filled" type="button" [disabled]="acting()" (click)="run('resume')">
+                  <mat-icon>play_arrow</mat-icon>
+                  Reanudar
+                </button>
+              }
+              @if (canRetry()) {
+                <button matButton="outlined" type="button" [disabled]="acting()" (click)="run('retry_failed')">
+                  <mat-icon>replay</mat-icon>
+                  Reintentar fallidos
+                </button>
+              }
+              @if (canCancel()) {
+                <button matButton type="button" [disabled]="acting()" (click)="cancel()">
+                  <mat-icon>cancel</mat-icon>
+                  Cancelar
+                </button>
+              }
+            </div>
+          </div>
+
+          <div>
+            <mat-progress-bar mode="determinate" [value]="percent()" />
+            <div class="flex justify-content-between text-sm text-color-secondary mt-1">
+              <span>{{ percent() }}% procesado</span>
+              @if (remaining(); as time) {
+                <span>Faltan unos {{ time }}</span>
+              }
+            </div>
+          </div>
+
+          @if (waiting(); as reason) {
+            <div class="app-callout" role="status">
+              <mat-icon>schedule</mat-icon>
+              <span>{{ reason }}</span>
+            </div>
+          }
+
+          <!-- Contadores: al pulsar uno se filtra el historial -->
+          <div class="flex flex-wrap gap-2">
+            @for (status of statuses; track status) {
+              @if (j.counts[status] > 0 || status === 'sent') {
+                <button
+                  matButton="outlined"
+                  type="button"
+                  [class.app-button-selected]="statusFilter() === status"
+                  (click)="setStatusFilter(statusFilter() === status ? '' : status)"
+                >
+                  <mat-icon>{{ messageStatusView(status).icon }}</mat-icon>
+                  {{ messageStatusView(status).label }} · {{ j.counts[status].toLocaleString('es') }}
+                </button>
+              }
+            }
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Estado y avance de cada API -->
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-card-title>APIs</mat-card-title>
+        </mat-card-header>
+        <mat-card-content class="pt-3">
+          @if (j.apis.length === 0) {
+            <p class="m-0 text-color-secondary">
+              No hay APIs activas para este envío. <a routerLink="/open-wa/apis">Administra las APIs</a>.
+            </p>
+          } @else {
+            <div class="flex flex-column gap-3">
+              @for (api of j.apis; track api.id) {
+                <div class="flex align-items-center justify-content-between gap-3 flex-wrap">
+                  <div class="flex align-items-center gap-2">
+                    <span class="font-medium">{{ api.name }}</span>
+                    <app-api-status-chip [status]="api.status" />
+                    @if (!api.enabled) {
+                      <span class="text-sm text-color-secondary">(desactivada)</span>
+                    }
+                  </div>
+                  <span class="text-sm text-color-secondary">
+                    {{ api.sent.toLocaleString('es') }} enviados
+                    @if (api.rejected > 0) {
+                      · {{ api.rejected.toLocaleString('es') }} rechazados
+                    }
+                    @if (api.failed > 0) {
+                      · {{ api.failed.toLocaleString('es') }} fallidos
+                    }
+                  </span>
+                </div>
+              }
+            </div>
+          }
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Historial -->
+      <mat-card appearance="outlined">
+        <mat-card-header class="align-items-center justify-content-between">
+          <mat-card-title>Historial de mensajes</mat-card-title>
+          <button matButton type="button" [showProgress]="exporting()" [disabled]="exporting() || total() === 0" (click)="exportCsv()">
+            <mat-progress-spinner progressIndicator mode="indeterminate" diameter="20" />
+            <mat-icon>download</mat-icon>
+            Exportar CSV
+          </button>
+        </mat-card-header>
+        <mat-card-content class="pt-3">
+          <div class="flex flex-column md:flex-row gap-2">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="app-dense flex-1">
+              <mat-label>Buscar teléfono</mat-label>
+              <mat-icon matPrefix>search</mat-icon>
+              <input matInput type="search" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="app-dense w-full md:w-14rem">
+              <mat-label>Estado</mat-label>
+              <mat-select [value]="statusFilter()" (valueChange)="setStatusFilter($event)">
+                <mat-option value="">Todos</mat-option>
+                @for (status of statuses; track status) {
+                  <mat-option [value]="status">{{ messageStatusView(status).label }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="app-dense w-full md:w-14rem">
+              <mat-label>API</mat-label>
+              <mat-select [value]="apiFilter()" (valueChange)="setApiFilter($event)">
+                <mat-option value="">Todas</mat-option>
+                @for (api of j.apis; track api.id) {
+                  <mat-option [value]="api.id">{{ api.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+          </div>
+
+          @if (hasFilters()) {
+            <div class="flex align-items-center gap-2 mt-2 text-sm text-color-secondary">
+              {{ total().toLocaleString('es') }} {{ total() === 1 ? 'resultado' : 'resultados' }}
+              <button matButton type="button" (click)="clearFilters()">Quitar filtros</button>
+            </div>
+          }
+
+          @if (messages().length === 0) {
+            <p class="m-0 py-4 text-center text-color-secondary">
+              {{ hasFilters() ? 'Ningún mensaje coincide con los filtros.' : 'Este envío no tiene mensajes.' }}
+            </p>
+          } @else {
+            <div class="overflow-x-auto mt-2">
+              <table mat-table [dataSource]="messages()" class="w-full">
+                <ng-container matColumnDef="phone">
+                  <th mat-header-cell *matHeaderCellDef>Teléfono</th>
+                  <td mat-cell *matCellDef="let row">{{ row.phone }}</td>
+                </ng-container>
+
+                <ng-container matColumnDef="status">
+                  <th mat-header-cell *matHeaderCellDef>Estado</th>
+                  <td mat-cell *matCellDef="let row">
+                    <app-status-chip [status]="row.status" />
+                    @if (compact() && row.error) {
+                      <div class="text-sm text-color-secondary mt-1">{{ row.error }}</div>
+                    }
+                  </td>
+                </ng-container>
+
+                <ng-container matColumnDef="api">
+                  <th mat-header-cell *matHeaderCellDef>API</th>
+                  <td mat-cell *matCellDef="let row" class="text-color-secondary">{{ row.api_name ?? '—' }}</td>
+                </ng-container>
+
+                <ng-container matColumnDef="time">
+                  <th mat-header-cell *matHeaderCellDef>Fecha</th>
+                  <td mat-cell *matCellDef="let row" class="text-color-secondary white-space-nowrap">
+                    {{ row.sent_at ?? row.updated_at | date: 'dd/MM/yyyy HH:mm:ss' }}
+                  </td>
+                </ng-container>
+
+                <ng-container matColumnDef="error">
+                  <th mat-header-cell *matHeaderCellDef>Detalle</th>
+                  <td mat-cell *matCellDef="let row" class="text-color-secondary">{{ row.error ?? '' }}</td>
+                </ng-container>
+
+                <tr mat-header-row *matHeaderRowDef="columns()"></tr>
+                <tr mat-row *matRowDef="let row; columns: columns()"></tr>
+              </table>
+            </div>
+          }
+
+          <mat-paginator
+            [length]="total()"
+            [pageSize]="pageSize()"
+            [pageIndex]="pageIndex()"
+            [pageSizeOptions]="[25, 50, 100]"
+            (page)="onPage($event)"
+            aria-label="Páginas del historial"
+          />
+        </mat-card-content>
+      </mat-card>
+    } @else if (!error()) {
+      <div class="flex flex-column gap-3 py-2" aria-label="Cargando envío">
+        <div class="app-skeleton" style="width: 40%"></div>
+        <div class="app-skeleton" style="width: 80%"></div>
+        <div class="app-skeleton" style="width: 60%"></div>
+      </div>
+    }
+  </div>
+</app-open-wa-tabs>

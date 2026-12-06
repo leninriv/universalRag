@@ -1,0 +1,58 @@
+<form class="flex flex-column gap-1" (ngSubmit)="save()">
+  @if (error(); as message) {
+    <div class="app-callout app-callout-error mb-2" role="alert">
+      <mat-icon>error</mat-icon>
+      <span>{{ message }}</span>
+    </div>
+  }
+
+  <p class="m-0 mb-2 text-color-secondary line-height-3">
+    Cada API espera entre <strong>{{ baseSeconds() }} s</strong> y
+    <strong>{{ baseSeconds() + jitterSeconds() }} s</strong> entre un mensaje y el siguiente (espera base más un tiempo
+    aleatorio). Solo se envía dentro de la franja horaria.
+  </p>
+
+  <div class="grid">
+    <div class="col-12 md:col-6">
+      <mat-form-field appearance="outline" class="w-full">
+        <mat-label>Espera base (segundos)</mat-label>
+        <input matInput name="base" type="number" min="1" max="600" step="1" [ngModel]="baseSeconds()" (ngModelChange)="baseSeconds.set($event)" />
+      </mat-form-field>
+    </div>
+    <div class="col-12 md:col-6">
+      <mat-form-field appearance="outline" class="w-full">
+        <mat-label>Aleatorio extra (0 a N segundos)</mat-label>
+        <input matInput name="jitter" type="number" min="0" max="600" step="1" [ngModel]="jitterSeconds()" (ngModelChange)="jitterSeconds.set($event)" />
+      </mat-form-field>
+    </div>
+    <div class="col-12 md:col-4">
+      <mat-form-field appearance="outline" class="w-full">
+        <mat-label>Franja desde</mat-label>
+        <input matInput name="start" type="time" [ngModel]="windowStart()" (ngModelChange)="windowStart.set($event)" />
+      </mat-form-field>
+    </div>
+    <div class="col-12 md:col-4">
+      <mat-form-field appearance="outline" class="w-full">
+        <mat-label>Franja hasta</mat-label>
+        <input matInput name="end" type="time" [ngModel]="windowEnd()" (ngModelChange)="windowEnd.set($event)" />
+      </mat-form-field>
+    </div>
+    <div class="col-12 md:col-4">
+      <mat-form-field appearance="outline" class="w-full">
+        <mat-label>Zona horaria</mat-label>
+        <mat-select name="timezone" [ngModel]="timezone()" (ngModelChange)="timezone.set($event)">
+          @for (zone of timeZones(); track zone) {
+            <mat-option [value]="zone">{{ zone }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+    </div>
+  </div>
+
+  <div class="flex justify-content-end">
+    <button matButton="filled" type="submit" [showProgress]="saving()" [disabled]="!valid() || saving()">
+      <mat-progress-spinner progressIndicator mode="indeterminate" diameter="20" />
+      Guardar configuración
+    </button>
+  </div>
+</form>

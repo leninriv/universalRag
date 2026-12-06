@@ -1,0 +1,255 @@
+/**
+ * Edge function `broadcast-worker` (runtime de funciones de InsForge OSS: JavaScript plano, `module.exports`, sin `import`).
+ *
+ * POST /functions/broadcast-worker
+ * Header: x-worker-secret: <secret WORKER_SECRET>      (no usa el token de un usuario)
+ *
+ * Envía los mensajes en cola de los envíos masivos. Lo invoca un schedule de InsForge cada minuto:
+ *
+ *   npx insforge schedules create --name broadcast-worker --cron "1 minute" \
+ *     --url https://insforge.admin.ocatgon.dpdns.org/functions/broadcast-worker --method POST \
+ *     --headers '{"x-worker-secret":"<WORKER_SECRET>"}'
+ *
+ * En cada invocación:
+ *  1. `wa_sweep()`: cierra envíos terminados y marca `unconfirmed` lo que quedó a medias.
+ *  2. Refresca el estado de las sesiones de OpenWA (ready = conectada).
+ *  3. Si hay mensajes en cola y la franja horaria está abierta, cada API conectada trabaja en paralelo
+ *     durante ~WORKER_BUDGET_MS (20 s): toma un mensaje (`wa_claim_message`), lo envía y registra el resultado
+ *     (`wa_finish_message`), que fija cuándo le toca de nuevo (espera base + aleatorio). Ese reloj vive
+ *     en la base de datos (`whatsapp_apis.next_send_at`), así que el ritmo continúa en la siguiente
+ *     invocación sin perderse.
+ *
+ * Failover: si una sesión se cae, su mensaje vuelve a la cola sin gastar intento y la API queda
+ * `disconnected`/`unreachable`/`failed`; las demás APIs siguen tomando mensajes.
+ *
+ * Secrets: API_KEY, INSFORGE_BASE_URL, WORKER_SECRET y, opcional, WORKER_BUDGET_MS (por defecto 20000).
+ */
+
+/** Cliente con la API key de administrador (equivale a createAdminClient del SDK, que este runtime no inyecta). */
+function adminClient({ baseUrl, apiKey }) {
+  return createClient({ baseUrl, accessToken: apiKey, isServerMode: true });
+}
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, x-worker-secret',
+};
+const OPENWA_TIMEOUT_MS = 10_000;
+const SEND_TIMEOUT_MS = 20_000;
+// El runtime corta cada función a los 60 s (WORKER_TIMEOUT_MS): refresco (10 s) + presupuesto + un envío (20 s) < 60 s.
+const DEFAULT_BUDGET_MS = 20_000;
+async function handler(req) {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+  if (req.method !== 'POST') {
+    return json({ error: 'Método no permitido. Usa POST.' }, 405);
+  }
+  const apiKey = Deno.env.get('API_KEY');
+  const baseUrl = Deno.env.get('INSFORGE_BASE_URL');
+  const secret = Deno.env.get('WORKER_SECRET');
+  if (!apiKey || !baseUrl || !secret) {
+    return json({ error: 'Faltan los secrets API_KEY, INSFORGE_BASE_URL o WORKER_SECRET.' }, 500);
+  }
+  if (!safeEqual(req.headers.get('x-worker-secret') ?? '', secret)) {
+    return json({ error: 'No autorizado.' }, 401);
+  }
+  const db = adminClient({ baseUrl, apiKey });
+  const budgetMs = Number(Deno.env.get('WORKER_BUDGET_MS')) || DEFAULT_BUDGET_MS;
+  const deadline = Date.now() + budgetMs;
+  try {
+    await rpc(db, 'wa_sweep');
+    await refreshStatuses(db);
+    const pending = await rpc(db, 'wa_pending');
+    if (!pending?.queued || !pending.in_window) {
+      return json({ ok: true, queued: pending?.queued ?? 0, in_window: pending?.in_window ?? false, processed: 0 });
+    }
+    const { data: apis, error } = await db.database
+      .from('whatsapp_apis')
+      .select('id, name, base_url, session_id, api_key')
+      .eq('enabled', true)
+      .eq('status', 'ready');
+    if (error) {
+      throw new Error(error.message);
+    }
+    const stats = { sent: 0, unconfirmed: 0, rejected: 0, failed: 0, requeued: 0 };
+    await Promise.all((apis ?? []).map((api) => runApi(db, api, deadline, stats)));
+    await rpc(db, 'wa_sweep');
+    return json({ ok: true, queued: pending.queued, in_window: true, apis: apis?.length ?? 0, ...stats });
+  }
+  catch (error) {
+    console.error('broadcast-worker failed', error);
+    return json({ error: 'El worker falló. Revisa los logs.' }, 500);
+  }
+}
+// ---------------------------------------------------------------------------
+// Una API: toma y envía mensajes respetando su reloj hasta agotar el tiempo de la invocación
+// ---------------------------------------------------------------------------
+async function runApi(db, api, deadline, stats) {
+  while (Date.now() < deadline) {
+    const claim = await rpc(db, 'wa_claim_message', { p_api_id: api.id });
+    if (!claim || claim.status === 'blocked' || claim.status === 'idle') {
+      return;
+    }
+    if (claim.status === 'wait') {
+      const wait = claim.wait_ms ?? 0;
+      if (Date.now() + wait >= deadline) {
+        return; // le toca en la siguiente invocación
+      }
+      await sleep(wait + 50);
+      continue;
+    }
+    if (claim.status !== 'claimed' || !claim.message_id || !claim.phone || !claim.text) {
+      return;
+    }
+    const result = await sendText(api, claim.phone, claim.text);
+    await rpc(db, 'wa_finish_message', {
+      p_message_id: claim.message_id,
+      p_outcome: result.outcome,
+      p_error: result.error ?? null,
+      p_api_status: result.apiStatus ?? null,
+      p_api_error: result.apiError ?? null,
+    });
+    if (result.outcome === 'requeue') {
+      stats.requeued++;
+      return; // la API ya no está conectada: que sigan las demás
+    }
+    stats[result.outcome]++;
+  }
+}
+/** Envía un texto por OpenWA y clasifica la respuesta. */
+async function sendText(api, phone, text) {
+  let response;
+  try {
+    response = await fetch(`${api.base_url}/api/sessions/${encodeURIComponent(api.session_id)}/messages/send-text`, {
+      method: 'POST',
+      headers: { 'X-API-Key': api.api_key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatId: `${phone}@c.us`, text }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+  }
+  catch (error) {
+    console.error(`broadcast-worker: no se pudo contactar OpenWA (${api.name})`, error);
+    return {
+      outcome: 'requeue',
+      apiStatus: 'unreachable',
+      apiError: 'No se pudo contactar el servidor OpenWA.',
+    };
+  }
+  if (response.ok) {
+    return { outcome: 'sent' };
+  }
+  const detail = await errorDetail(response);
+  console.error(`broadcast-worker: OpenWA respondió ${response.status} (${api.name})`, detail);
+  if (response.status >= 500) {
+    // OpenWA a veces responde 500 aunque el mensaje se envía.
+    return { outcome: 'unconfirmed', error: `OpenWA respondió ${response.status}${detail ? `: ${detail}` : ''}` };
+  }
+  if (response.status === 401 || response.status === 403) {
+    return { outcome: 'requeue', apiStatus: 'failed', apiError: 'OpenWA rechazó la API key.' };
+  }
+  if (response.status === 404) {
+    return { outcome: 'requeue', apiStatus: 'failed', apiError: 'La sesión ya no existe en OpenWA.' };
+  }
+  if (response.status === 400 && /session|not (active|ready|connected|started)|disconnect/i.test(detail)) {
+    return { outcome: 'requeue', apiStatus: 'disconnected', apiError: detail || 'La sesión no está activa.' };
+  }
+  if (response.status === 408 || response.status === 429) {
+    return { outcome: 'failed', error: `OpenWA respondió ${response.status}${detail ? `: ${detail}` : ''}` };
+  }
+  return { outcome: 'rejected', error: detail || `OpenWA rechazó el mensaje (${response.status}).` };
+}
+// ---------------------------------------------------------------------------
+// Estado de las sesiones
+// ---------------------------------------------------------------------------
+/** Consulta `GET /api/sessions/{id}` de cada API habilitada y guarda el estado. */
+async function refreshStatuses(db) {
+  const { data, error } = await db.database
+    .from('whatsapp_apis')
+    .select('id, name, base_url, session_id, api_key')
+    .eq('enabled', true);
+  if (error) {
+    throw new Error(error.message);
+  }
+  await Promise.all((data ?? []).map(async (api) => {
+    const columns = await checkSession(api);
+    await db.database.from('whatsapp_apis').update(columns).eq('id', api.id);
+  }));
+}
+async function checkSession(api) {
+  const checkedAt = new Date().toISOString();
+  try {
+    const response = await fetch(`${api.base_url}/api/sessions/${encodeURIComponent(api.session_id)}`, {
+      headers: { 'X-API-Key': api.api_key, Accept: 'application/json' },
+      signal: AbortSignal.timeout(OPENWA_TIMEOUT_MS),
+    });
+    if (response.status === 401 || response.status === 403) {
+      return { status: 'failed', last_error: 'OpenWA rechazó la API key.', status_checked_at: checkedAt };
+    }
+    if (response.status === 404) {
+      return { status: 'failed', last_error: 'La sesión no existe en OpenWA.', status_checked_at: checkedAt };
+    }
+    if (!response.ok) {
+      return { status: 'unreachable', last_error: `OpenWA respondió ${response.status}.`, status_checked_at: checkedAt };
+    }
+    const session = await response.json().catch(() => null);
+    if (!session || typeof session.status !== 'string') {
+      return { status: 'unreachable', last_error: 'Respuesta de OpenWA no válida.', status_checked_at: checkedAt };
+    }
+    return {
+      status: session.status,
+      phone: typeof session.phone === 'string' ? session.phone : null,
+      last_error: null,
+      status_checked_at: checkedAt,
+    };
+  }
+  catch {
+    return { status: 'unreachable', last_error: 'No se pudo contactar el servidor OpenWA.', status_checked_at: checkedAt };
+  }
+}
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+async function rpc(db, name, args) {
+  const { data, error } = await db.database.rpc(name, args);
+  if (error) {
+    throw new Error(`${name}: ${error.message}`);
+  }
+  return (Array.isArray(data) ? data[0] : data) ?? null;
+}
+/** Texto del error de OpenWA (`message` puede ser un texto o una lista), recortado. */
+async function errorDetail(response) {
+  const raw = await response.text().catch(() => '');
+  let message = raw;
+  try {
+    const body = JSON.parse(raw);
+    const value = body?.message ?? body?.error;
+    message = Array.isArray(value) ? value.join('; ') : typeof value === 'string' ? value : raw;
+  }
+  catch {
+    // No era JSON: se usa el texto tal cual.
+  }
+  return message.replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+/** Comparación sin cortocircuito para no filtrar el secret por tiempos de respuesta. */
+function safeEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+module.exports = handler;

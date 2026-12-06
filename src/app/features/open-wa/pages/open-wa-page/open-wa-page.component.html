@@ -3,27 +3,8 @@
   <h1 class="m-0 text-lg font-semibold white-space-nowrap overflow-hidden text-overflow-ellipsis">Envío por WhatsApp</h1>
 </ng-template>
 
-<div class="p-3 md:p-4">
-  @if (result(); as sent) {
-    <!-- Resultado -->
-    <mat-card appearance="outlined">
-      <mat-card-content class="flex flex-column align-items-center text-center gap-3 py-5">
-        <app-avatar icon="check" size="xlarge" />
-        <h2 class="m-0 text-2xl font-semibold">
-          {{ sent.sent === 1 ? '1 mensaje enviado' : sent.sent.toLocaleString('es') + ' mensajes enviados' }}
-        </h2>
-        @if (sent.failed > 0) {
-          <p class="m-0 text-color-secondary line-height-3 max-w-30rem">
-            {{ sent.failed === 1 ? '1 mensaje no se pudo enviar.' : sent.failed.toLocaleString('es') + ' mensajes no se pudieron enviar.' }}
-          </p>
-        }
-        <button matButton="filled" type="button" (click)="restart()">
-          <mat-icon>add</mat-icon>
-          Nuevo envío
-        </button>
-      </mat-card-content>
-    </mat-card>
-  } @else {
+<app-open-wa-tabs>
+  <div class="p-3 md:p-4">
     <mat-card appearance="outlined">
       <mat-card-content>
         <mat-stepper linear [orientation]="compact() ? 'vertical' : 'horizontal'" aria-label="Pasos del envío">
@@ -131,8 +112,8 @@
             </div>
           </mat-step>
 
-          <!-- Paso 4: mensaje y envío -->
-          <mat-step label="Mensaje" [completed]="messageValid()">
+          <!-- Paso 4: mensaje -->
+          <mat-step label="Mensaje" [completed]="messageValid()" [editable]="!sending()">
             <div class="flex flex-column gap-3 pt-3">
               <app-message-editor
                 [variables]="headers()"
@@ -141,19 +122,36 @@
                 [(message)]="message"
               />
 
-              @if (sendError(); as error) {
+              <div class="flex justify-content-between align-items-center gap-2">
+                <button matButton type="button" matStepperPrevious>Atrás</button>
+                <button matButton="filled" type="button" matStepperNext [disabled]="!messageValid()">Siguiente</button>
+              </div>
+            </div>
+          </mat-step>
+
+          <!-- Paso 5: APIs, ritmo y envío -->
+          <mat-step label="APIs y ritmo" [completed]="planValid()">
+            <div class="flex flex-column gap-3 pt-3">
+              <app-send-plan
+                [apis]="apiService.apis()"
+                [settings]="apiService.settings()"
+                [count]="selectedRecipients().length"
+                [selected]="selectedApiIds()"
+                [(baseSeconds)]="baseSeconds"
+                [(jitterSeconds)]="jitterSeconds"
+                (toggled)="toggleApi($event)"
+              />
+
+              @if (apiService.loadError(); as error) {
                 <div class="app-callout app-callout-error" role="alert">
                   <mat-icon>error</mat-icon>
                   <span>{{ error }}</span>
                 </div>
               }
-
-              @if (sending()) {
-                <div class="flex flex-column gap-2" role="status">
-                  <span class="text-sm text-color-secondary">
-                    Enviando {{ progress() }} de {{ selectedRecipients().length }}… No cierres esta página.
-                  </span>
-                  <mat-progress-bar mode="determinate" [value]="(progress() / selectedRecipients().length) * 100" />
+              @if (sendError(); as error) {
+                <div class="app-callout app-callout-error" role="alert">
+                  <mat-icon>error</mat-icon>
+                  <span>{{ error }}</span>
                 </div>
               }
 
@@ -163,7 +161,7 @@
                   matButton="filled"
                   type="button"
                   [showProgress]="sending()"
-                  [disabled]="!messageValid() || sending()"
+                  [disabled]="!messageValid() || !planValid() || sending()"
                   (click)="send()"
                 >
                   <mat-progress-spinner progressIndicator mode="indeterminate" diameter="20" />
@@ -176,5 +174,5 @@
         </mat-stepper>
       </mat-card-content>
     </mat-card>
-  }
-</div>
+  </div>
+</app-open-wa-tabs>

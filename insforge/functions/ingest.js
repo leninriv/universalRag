@@ -1,5 +1,5 @@
 /**
- * Edge function `ingest` (Deno, InsForge).
+ * Edge function `ingest` (runtime de funciones de InsForge OSS: JavaScript plano, `module.exports`, sin `import`).
  *
  * POST /functions/ingest
  * Authorization: Bearer <token de un usuario con sesión iniciada>
@@ -9,10 +9,11 @@
  * openai/text-embedding-3-small (model gateway / OpenRouter) y los guarda en public.documents.
  * Volver a ingestar el mismo `source` reemplaza sus chunks anteriores.
  */
-import { createAdminClient, createClient } from 'npm:@insforge/sdk@1.5.2';
-import { Tiktoken } from 'npm:js-tiktoken@1.0.21/lite';
-import cl100k_base from 'npm:js-tiktoken@1.0.21/ranks/cl100k_base';
 
+/** Cliente con la API key de administrador (equivale a createAdminClient del SDK, que este runtime no inyecta). */
+function adminClient({ baseUrl, apiKey }) {
+  return createClient({ baseUrl, accessToken: apiKey, isServerMode: true });
+}
 const EMBEDDING_MODEL = 'openai/text-embedding-3-small';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_CHUNK_TOKENS = 500;
@@ -20,25 +21,23 @@ const DEFAULT_OVERLAP_TOKENS = 100;
 const MAX_TEXT_CHARS = 200_000;
 const MAX_SOURCE_CHARS = 300;
 const EMBEDDING_BATCH_SIZE = 64;
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
-
-// cl100k_base es el tokenizer de text-embedding-3-small: los conteos coinciden con los del modelo.
-const tokenizer = new Tiktoken(cl100k_base);
-const countTokens = (text: string): number => tokenizer.encode(text).length;
-
-export default async function (req: Request): Promise<Response> {
+// El runtime de funciones de InsForge OSS no permite `import`, así que no se puede cargar el tokenizer
+// (cl100k_base) de text-embedding-3-small. Se estima: ~3 caracteres por token en español es una cota
+// conservadora (sobreestima), así que los chunks quedan por debajo del máximo real de tokens.
+const CHARS_PER_TOKEN = 3;
+const countTokens = (text) => Math.ceil(text.length / CHARS_PER_TOKEN);
+async function handler(req) {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
   if (req.method !== 'POST') {
     return json({ error: 'Método no permitido. Usa POST.' }, 405);
   }
-
   const apiKey = Deno.env.get('API_KEY');
   const baseUrl = Deno.env.get('INSFORGE_BASE_URL');
   const openRouterKey = Deno.env.get('OPENROUTER_API_KEY');
@@ -51,14 +50,13 @@ export default async function (req: Request): Promise<Response> {
   if (!openRouterKey) {
     return json({ error: 'Falta el secret OPENROUTER_API_KEY (model gateway).' }, 500);
   }
-
-  let body: Record<string, unknown>;
+  let body;
   try {
     body = await req.json();
-  } catch {
+  }
+  catch {
     return json({ error: 'El cuerpo debe ser JSON.' }, 400);
   }
-
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   const source = typeof body.source === 'string' ? body.source.trim() : '';
   if (!text) {
@@ -70,21 +68,17 @@ export default async function (req: Request): Promise<Response> {
   if (!source || source.length > MAX_SOURCE_CHARS) {
     return json({ error: `\`source\` es obligatorio (máx. ${MAX_SOURCE_CHARS} caracteres).` }, 400);
   }
-
   const chunkTokens = clampInt(body.chunk_tokens, 50, 2000, DEFAULT_CHUNK_TOKENS);
   const overlapTokens = clampInt(body.overlap_tokens, 0, Math.floor(chunkTokens / 2), DEFAULT_OVERLAP_TOKENS);
-
   try {
     const chunks = chunkText(text, chunkTokens, overlapTokens);
     // Primero los embeddings (lo que más puede fallar), luego se reemplazan los chunks.
     const embeddings = await createEmbeddings(chunks.map((chunk) => chunk.content), openRouterKey);
-
-    const db = createAdminClient({ baseUrl, apiKey });
+    const db = adminClient({ baseUrl, apiKey });
     const { error: deleteError } = await db.database.from('documents').delete().eq('source', source);
     if (deleteError) {
       throw new Error(`No se pudieron borrar los chunks anteriores: ${deleteError.message}`);
     }
-
     const rows = chunks.map((chunk, index) => ({
       source,
       chunk_index: index,
@@ -100,56 +94,34 @@ export default async function (req: Request): Promise<Response> {
     if (insertError) {
       throw new Error(`No se pudieron guardar los chunks: ${insertError.message}`);
     }
-
-    return json(
-      {
-        source,
-        embedding_model: EMBEDDING_MODEL,
-        chunk_tokens: chunkTokens,
-        overlap_tokens: overlapTokens,
-        total_tokens: countTokens(text),
-        chunks: data,
-      },
-      201,
-    );
-  } catch (error) {
+    return json({
+      source,
+      embedding_model: EMBEDDING_MODEL,
+      chunk_tokens: chunkTokens,
+      overlap_tokens: overlapTokens,
+      total_tokens: countTokens(text),
+      chunks: data,
+    }, 201);
+  }
+  catch (error) {
     console.error('ingest failed', error);
     return json({ error: error instanceof Error ? error.message : 'Error inesperado.' }, 502);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Chunking por tokens respetando oraciones
-// ---------------------------------------------------------------------------
-
-interface Unit {
-  text: string;
-  tokens: number;
-  /** Primera oración de un párrafo: se une con salto de párrafo en vez de espacio. */
-  paragraphStart: boolean;
-}
-
-interface Chunk {
-  content: string;
-  tokenCount: number;
-}
-
 /**
  * Agrupa oraciones en chunks de hasta `maxTokens`. Cada chunk empieza con el final del anterior
  * (hasta `overlapTokens`) para no perder contexto en los cortes.
  */
-function chunkText(text: string, maxTokens: number, overlapTokens: number): Chunk[] {
-  const chunks: Chunk[] = [];
-  let window: Unit[] = [];
+function chunkText(text, maxTokens, overlapTokens) {
+  const chunks = [];
+  let window = [];
   let windowTokens = 0;
-
   const flush = () => {
     const content = window
       .map((unit, index) => (index === 0 ? '' : unit.paragraphStart ? '\n\n' : ' ') + unit.text)
       .join('');
     chunks.push({ content, tokenCount: countTokens(content) });
   };
-
   // Las oraciones largas se cortan a `maxTokens - overlapTokens` para que siempre quepa el overlap.
   for (const unit of splitIntoUnits(text, maxTokens - overlapTokens)) {
     if (window.length > 0 && windowTokens + unit.tokens > maxTokens) {
@@ -157,7 +129,7 @@ function chunkText(text: string, maxTokens: number, overlapTokens: number): Chun
       window = overlapTail(window, overlapTokens);
       windowTokens = window.reduce((sum, carried) => sum + carried.tokens, 0);
       while (window.length > 0 && windowTokens + unit.tokens > maxTokens) {
-        windowTokens -= window.shift()!.tokens;
+        windowTokens -= window.shift().tokens;
       }
     }
     window.push(unit);
@@ -168,13 +140,12 @@ function chunkText(text: string, maxTokens: number, overlapTokens: number): Chun
   }
   return chunks;
 }
-
 /**
  * Final del chunk anterior que se repite al inicio del siguiente: oraciones completas mientras
  * quepan en `overlapTokens`; si ni la última cabe entera, sus últimas palabras.
  */
-function overlapTail(window: Unit[], overlapTokens: number): Unit[] {
-  const tail: Unit[] = [];
+function overlapTail(window, overlapTokens) {
+  const tail = [];
   let tailTokens = 0;
   for (let i = window.length - 1; i >= 0 && tailTokens + window[i].tokens <= overlapTokens; i--) {
     tail.unshift(window[i]);
@@ -183,7 +154,6 @@ function overlapTail(window: Unit[], overlapTokens: number): Unit[] {
   if (tail.length > 0 || overlapTokens === 0) {
     return tail;
   }
-
   const words = window[window.length - 1].text.split(' ');
   let text = '';
   for (let i = words.length - 1; i >= 0; i--) {
@@ -195,14 +165,12 @@ function overlapTail(window: Unit[], overlapTokens: number): Unit[] {
   }
   return text ? [{ text, tokens: countTokens(text), paragraphStart: false }] : [];
 }
-
-function splitIntoUnits(text: string, maxTokens: number): Unit[] {
-  const units: Unit[] = [];
+function splitIntoUnits(text, maxTokens) {
+  const units = [];
   const paragraphs = text
     .split(/\n\s*\n/)
     .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
-
   for (const paragraph of paragraphs) {
     const sentences = (paragraph.match(/[^.!?…]+(?:[.!?…]+["'”’»)\]]*)?/g) ?? [paragraph])
       .map((sentence) => sentence.trim())
@@ -219,20 +187,20 @@ function splitIntoUnits(text: string, maxTokens: number): Unit[] {
   }
   return units;
 }
-
 /** Corta por palabras una oración que por sí sola supera `maxTokens`. */
-function splitOversized(sentence: string, maxTokens: number): string[] {
+function splitOversized(sentence, maxTokens) {
   if (countTokens(sentence) <= maxTokens) {
     return [sentence];
   }
-  const pieces: string[] = [];
+  const pieces = [];
   let current = '';
   for (const word of sentence.split(' ')) {
     const candidate = current ? `${current} ${word}` : word;
     if (current && countTokens(candidate) > maxTokens) {
       pieces.push(current);
       current = word;
-    } else {
+    }
+    else {
       current = candidate;
     }
   }
@@ -241,13 +209,11 @@ function splitOversized(sentence: string, maxTokens: number): string[] {
   }
   return pieces;
 }
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-async function createEmbeddings(inputs: string[], openRouterKey: string): Promise<number[][]> {
-  const embeddings: number[][] = [];
+async function createEmbeddings(inputs, openRouterKey) {
+  const embeddings = [];
   for (let start = 0; start < inputs.length; start += EMBEDDING_BATCH_SIZE) {
     const batch = inputs.slice(start, start + EMBEDDING_BATCH_SIZE);
     const response = await fetch(`${OPENROUTER_URL}/embeddings`, {
@@ -258,7 +224,7 @@ async function createEmbeddings(inputs: string[], openRouterKey: string): Promis
     if (!response.ok) {
       throw new Error(`Model gateway respondió ${response.status} al generar embeddings: ${await response.text()}`);
     }
-    const payload: { data: { index: number; embedding: number[] }[] } = await response.json();
+    const payload = await response.json();
     const ordered = [...payload.data].sort((a, b) => a.index - b.index);
     if (ordered.length !== batch.length) {
       throw new Error('El model gateway devolvió una cantidad inesperada de embeddings.');
@@ -267,9 +233,8 @@ async function createEmbeddings(inputs: string[], openRouterKey: string): Promis
   }
   return embeddings;
 }
-
 /** Solo usuarios con sesión: el anon key y la API key no tienen usuario asociado. */
-async function isLoggedIn(req: Request, baseUrl: string): Promise<boolean> {
+async function isLoggedIn(req, baseUrl) {
   const header = req.headers.get('Authorization') ?? '';
   const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
   if (!token) {
@@ -278,15 +243,15 @@ async function isLoggedIn(req: Request, baseUrl: string): Promise<boolean> {
   const { data } = await createClient({ baseUrl, accessToken: token }).auth.getCurrentUser();
   return Boolean(data?.user?.id);
 }
-
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+function clampInt(value, min, max, fallback) {
   const number = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : fallback;
   return Math.min(Math.max(number, min), max);
 }
-
-function json(body: unknown, status = 200): Response {
+function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
 }
+
+module.exports = handler;
