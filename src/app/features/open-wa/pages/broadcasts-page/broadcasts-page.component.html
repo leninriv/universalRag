@@ -6,7 +6,7 @@
   <div class="p-3 md:p-4">
     <mat-card appearance="outlined">
       <mat-card-header class="align-items-center justify-content-between">
-        <mat-card-title>Mis envíos</mat-card-title>
+        <mat-card-title>Envíos</mat-card-title>
         <a matButton="filled" routerLink="/open-wa">
           <mat-icon>add</mat-icon>
           Nuevo envío
@@ -22,7 +22,7 @@
 
         @if (jobs(); as list) {
           @if (list.length === 0) {
-            <p class="m-0 py-4 text-center text-color-secondary">Aún no has hecho ningún envío.</p>
+            <p class="m-0 py-4 text-center text-color-secondary">Aún no se ha hecho ningún envío.</p>
           } @else {
             <div class="overflow-x-auto">
               <table mat-table [dataSource]="list" class="w-full">
