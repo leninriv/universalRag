@@ -1,0 +1,95 @@
+<h2 class="m-0 mb-2 text-base font-semibold">Teléfonos</h2>
+
+@if (failed()) {
+  <div class="app-callout app-callout-error mb-2" role="alert">
+    <mat-icon>error</mat-icon>
+    <span>No se pudo actualizar la vista en vivo. Se vuelve a intentar sola.</span>
+  </div>
+}
+
+@if (live(); as data) {
+  @if (data.sessions.length === 0) {
+    <p class="m-0 text-color-secondary">No hay teléfonos configurados. <a routerLink="/open-wa/apis">Administra las APIs</a>.</p>
+  } @else {
+    <div class="grid">
+      @for (card of cards(); track card.session.id) {
+        <div class="col-12 md:col-6 xl:col-4">
+          <mat-card appearance="outlined" class="board-card h-full relative" [class]="'board-' + card.state">
+            <mat-card-content class="flex flex-column gap-2">
+              <div class="flex align-items-start justify-content-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-medium white-space-nowrap overflow-hidden text-overflow-ellipsis">{{ card.session.name }}</div>
+                  <div class="text-sm text-color-secondary">{{ card.session.phone ?? 'Sin número' }}</div>
+                </div>
+                <div class="board-state flex align-items-center gap-1 text-sm white-space-nowrap">
+                  <mat-icon class="board-state-icon">{{ card.view.icon }}</mat-icon>
+                  {{ card.view.label }}
+                </div>
+              </div>
+
+              <div class="board-featured surface-ground border-round p-2 overflow-hidden">
+                @for (item of card.featured ? [card.featured] : []; track item.key) {
+                  <div
+                    class="flex flex-column gap-1"
+                    [class.board-arrive]="card.state === 'sending' || card.arrival === 'replay'"
+                  >
+                    <span class="flex align-items-center gap-1 font-medium">
+                      <mat-icon>arrow_forward</mat-icon>
+                      {{ item.phone }}
+                    </span>
+                    <span class="board-outcome align-self-end">
+                      @if (card.arrival === 'replay') {
+                        <app-status-chip class="board-before" status="sending" aria-hidden="true" />
+                      }
+                      <app-status-chip
+                        kind="result"
+                        [status]="item.status"
+                        [class.board-after]="card.arrival === 'replay'"
+                        [class.board-pop]="card.arrival === 'result'"
+                      />
+                    </span>
+                  </div>
+                } @empty {
+                  <span class="text-sm text-color-secondary">Aún no ha enviado nada.</span>
+                }
+              </div>
+
+              @if (card.history.length) {
+                <ul class="list-none m-0 p-0 flex flex-column gap-1" aria-label="Últimos destinatarios">
+                  @for (result of card.history; track result.key) {
+                    <li
+                      class="flex align-items-center gap-2 text-sm"
+                      [class.board-after]="$first && card.arrival === 'replay'"
+                      [title]="result.error ?? ''"
+                    >
+                      <mat-icon class="board-history-icon" [class]="'tone-' + result.view.tone">{{ result.view.icon }}</mat-icon>
+                      <span class="flex-1">{{ result.phone }}</span>
+                      <span class="text-color-secondary">{{ result.view.label }}</span>
+                    </li>
+                  }
+                </ul>
+              }
+
+              <div class="flex justify-content-between gap-2 text-sm text-color-secondary border-top-1 surface-border pt-2">
+                <span>{{ card.session.sent.toLocaleString('es') }} enviados</span>
+                <span>{{ card.session.errors.toLocaleString('es') }} con error</span>
+                <span>{{ card.perMinute }} / min</span>
+              </div>
+            </mat-card-content>
+            <!-- Destello del borde cuando llega un resultado que no se alcanzó a ver enviando. -->
+            @if (card.arrival === 'replay') {
+              @for (key of [card.featured?.key]; track key) {
+                <span class="board-flash" aria-hidden="true"></span>
+              }
+            }
+          </mat-card>
+        </div>
+      }
+    </div>
+  }
+} @else if (!failed()) {
+  <div class="flex flex-column gap-3 py-2" aria-label="Cargando teléfonos">
+    <div class="app-skeleton" style="width: 50%"></div>
+    <div class="app-skeleton" style="width: 70%"></div>
+  </div>
+}

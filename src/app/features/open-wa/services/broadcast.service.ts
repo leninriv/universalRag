@@ -7,11 +7,13 @@ import {
   BroadcastAction,
   BroadcastJob,
   BroadcastJobDetail,
+  BroadcastLive,
   BroadcastMessage,
   BroadcastMessageFilter,
   BroadcastMessagePage,
   BroadcastStatus,
   OutgoingMessage,
+  SimulationChanges,
   SimulationConfig,
 } from '../models/broadcast.model';
 
@@ -32,7 +34,7 @@ export interface CreateBroadcastOptions {
  * Envíos masivos de WhatsApp. El envío lo hace el servidor (cola + worker): el navegador solo crea el
  * envío y consulta el progreso, así que se puede cerrar la página sin perderlo. RPC `create_broadcast`,
  * `list_broadcast_jobs`, `get_broadcast_job`, `list_broadcast_messages`, `set_broadcast_status` y
- * `delete_broadcast`.
+ * `delete_broadcast`, `get_broadcast_live` y `update_simulation`.
  */
 @Injectable({ providedIn: 'root' })
 export class BroadcastService {
@@ -56,6 +58,11 @@ export class BroadcastService {
 
   get(jobId: string): Observable<BroadcastJobDetail> {
     return this.http.post<BroadcastJobDetail>(`${RPC}/get_broadcast_job`, { p_job_id: jobId });
+  }
+
+  /** Qué hace cada teléfono ahora y sus últimos resultados (consulta ligera para refrescar seguido). */
+  live(jobId: string): Observable<BroadcastLive> {
+    return this.http.post<BroadcastLive>(`${RPC}/get_broadcast_live`, { p_job_id: jobId });
   }
 
   messages(
@@ -91,6 +98,11 @@ export class BroadcastService {
   /** Elimina un envío de simulación con sus mensajes (el servidor no permite borrar envíos reales). */
   remove(jobId: string): Observable<void> {
     return this.http.post<void>(`${RPC}/delete_broadcast`, { p_job_id: jobId });
+  }
+
+  /** Cambia la velocidad o los valores de una simulación mientras corre. */
+  updateSimulation(jobId: string, changes: SimulationChanges): Observable<void> {
+    return this.http.post<void>(`${RPC}/update_simulation`, { p_job_id: jobId, p_changes: changes });
   }
 
   /** Pausa, reanuda, cancela o reintenta los fallidos. Devuelve el estado nuevo del envío. */

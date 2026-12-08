@@ -1,0 +1,145 @@
+// Borde por estado; el ícono y el texto repiten la información para no depender del color.
+.board-card {
+  --board-color: var(--mat-sys-outline-variant);
+  border: 2px solid var(--board-color);
+  transition: border-color 200ms ease;
+}
+
+.board-available {
+  --board-color: var(--app-success);
+}
+
+.board-sending,
+.board-busy {
+  --board-color: var(--mat-sys-primary);
+}
+
+.board-sending {
+  animation: board-pulse 1.2s ease-in-out infinite;
+}
+
+.board-disconnected {
+  --board-color: var(--mat-sys-error);
+}
+
+.board-inactive {
+  opacity: 0.55;
+}
+
+.board-state {
+  color: var(--board-color);
+}
+
+.board-inactive .board-state {
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.board-state-icon,
+.board-history-icon {
+  font-size: 1.125rem;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.board-featured {
+  min-height: 5.75rem;
+}
+
+.tone-ok {
+  color: var(--app-success);
+}
+
+.tone-error {
+  color: var(--mat-sys-error);
+}
+
+.tone-warn,
+.tone-neutral {
+  color: var(--mat-sys-on-surface-variant);
+}
+
+// "Enviando" y el resultado ocupan la misma celda para poder relevarse.
+.board-outcome {
+  display: grid;
+  justify-items: end;
+
+  > * {
+    grid-area: 1 / 1;
+  }
+}
+
+.board-flash {
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--mat-sys-primary);
+  border-radius: inherit;
+  pointer-events: none;
+  animation: board-fade 900ms ease-in forwards;
+}
+
+.board-arrive {
+  animation: board-arrive 250ms ease-out;
+}
+
+// El resultado real aparece después de un instante de "Enviando".
+.board-before {
+  animation: board-hide 0s 700ms forwards;
+}
+
+.board-after {
+  animation: board-pop 250ms 700ms ease-out backwards;
+}
+
+.board-pop {
+  animation: board-pop 250ms ease-out;
+}
+
+@keyframes board-pulse {
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--mat-sys-primary) 30%, transparent);
+  }
+}
+
+@keyframes board-arrive {
+  from {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+}
+
+@keyframes board-hide {
+  to {
+    visibility: hidden;
+  }
+}
+
+@keyframes board-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+
+@keyframes board-fade {
+  70% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-sending,
+  .board-arrive,
+  .board-after,
+  .board-pop {
+    animation: none;
+  }
+
+  .board-flash,
+  .board-before {
+    display: none;
+  }
+}

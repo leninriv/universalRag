@@ -30,6 +30,7 @@ import { OpenWaTabsComponent } from '../../components/open-wa-tabs/open-wa-tabs.
 import { RecipientTableComponent } from '../../components/recipient-table/recipient-table.component';
 import { SendPlanComponent } from '../../components/send-plan/send-plan.component';
 import { SimulationFormComponent } from '../../components/simulation-form/simulation-form.component';
+import { SpeedToggleComponent } from '../../components/speed-toggle/speed-toggle.component';
 import { OutgoingMessage, SheetData } from '../../models/broadcast.model';
 import { BroadcastService } from '../../services/broadcast.service';
 import { WhatsappApiService } from '../../services/whatsapp-api.service';
@@ -79,6 +80,7 @@ const EXAMPLES_PER_COLUMN = 3;
     RecipientTableComponent,
     SendPlanComponent,
     SimulationFormComponent,
+    SpeedToggleComponent,
   ],
   templateUrl: './open-wa-page.component.html',
   host: { class: 'block h-full overflow-y-auto' },
@@ -203,7 +205,7 @@ export class OpenWaPageComponent {
   protected readonly planValid = computed(
     () =>
       (this.simulate() ? isSimulationValid(this.simulation()) : this.selectedApiIds().size > 0) &&
-      isSeconds(this.baseSeconds(), 1) &&
+      isSeconds(this.baseSeconds(), this.simulate() ? 0 : 1) &&
       isSeconds(this.jitterSeconds(), 0),
   );
 
@@ -251,6 +253,10 @@ export class OpenWaPageComponent {
     this.fileName.set('');
     this.fileError.set(null);
     this.generatedCount.set(this.testCount());
+  }
+
+  protected setSpeed(speed: number): void {
+    this.simulation.update((simulation) => ({ ...simulation, speed }));
   }
 
   protected toggleApi(id: string): void {
