@@ -39,6 +39,8 @@ export type BroadcastCounts = Record<MessageStatus, number>;
 export interface SimulationConfig {
   /** Sesiones virtuales que reparten la cola. */
   sessions: number;
+  /** Divide las esperas y la demora solo en la prueba: 1, 2, 5, 10 o 0 (máximo, sin esperas). */
+  speed: number;
   /** Demora media de cada respuesta simulada (±30 %). */
   response_ms: number;
   /** Porcentajes por intento; el resto queda como enviado. */
@@ -46,6 +48,9 @@ export interface SimulationConfig {
   rejected_pct: number;
   failed_pct: number;
 }
+
+/** Cambios a una simulación en curso (RPC `update_simulation`). */
+export type SimulationChanges = Partial<SimulationConfig> & { base_delay_ms?: number; jitter_ms?: number };
 
 /** Un envío en el listado. */
 export interface BroadcastJob {
@@ -82,6 +87,41 @@ export interface BroadcastJobDetail extends BroadcastJob {
   window_end: string;
   timezone: string;
   apis: BroadcastApiProgress[];
+}
+
+/** Intento terminado por un teléfono (`queued` = falló y se reintentará). */
+export interface LiveResult {
+  id: number;
+  phone: string;
+  status: MessageStatus;
+  attempts: number;
+  error: string | null;
+}
+
+/** Lo que hace un teléfono en un envío ahora mismo. */
+export interface LiveSession {
+  id: string;
+  name: string;
+  phone: string | null;
+  status: string;
+  enabled: boolean;
+  participates: boolean;
+  /** Mensaje de este envío que está enviando. */
+  current: { id: number; phone: string } | null;
+  /** Está enviando un mensaje de otro envío. */
+  busy_other: boolean;
+  /** Sus últimos intentos, el más reciente primero. */
+  recent: LiveResult[];
+  sent: number;
+  errors: number;
+}
+
+/** Vista en vivo de un envío (RPC `get_broadcast_live`). */
+export interface BroadcastLive {
+  status: BroadcastStatus;
+  created_at: string;
+  finished_at: string | null;
+  sessions: LiveSession[];
 }
 
 /** Fila del historial de mensajes de un envío. */

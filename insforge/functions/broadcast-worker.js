@@ -17,7 +17,7 @@
  *  1. `wa_sweep()`: cierra envíos terminados y marca `unconfirmed` lo que quedó a medias.
  *  2. Refresca el estado de las sesiones de OpenWA (ready = conectada).
  *  3. Si hay mensajes en cola (reales dentro de la franja horaria, o simulados), cada API conectada trabaja en
- *     paralelo durante `whatsapp_settings.worker_budget_seconds` (por defecto 20 s): toma un mensaje (`wa_claim_message`), lo envía y registra el resultado
+ *     paralelo durante `whatsapp_settings.worker_budget_seconds` (por defecto 20 s; las sesiones virtuales, 55 s): toma un mensaje (`wa_claim_message`), lo envía y registra el resultado
  *     (`wa_finish_message`), que fija cuándo le toca de nuevo (espera base + aleatorio). Ese reloj vive
  *     en la base de datos (`whatsapp_apis.next_send_at`), así que el ritmo continúa en la siguiente
  *     invocación sin perderse.
@@ -43,6 +43,10 @@ const OPENWA_TIMEOUT_MS = 10_000;
 const SEND_TIMEOUT_MS = 20_000;
 // El runtime corta cada función a los 60 s: refresco (10 s) + presupuesto (máx. 30 s en la BD) + un envío (20 s).
 const DEFAULT_BUDGET_SECONDS = 20;
+// Las sesiones virtuales no envían nada, así que pueden trabajar casi todo el minuto. A los 56 s se recorta la
+// demora simulada para registrar el resultado antes de que el runtime corte la función.
+const SIMULATION_BUDGET_MS = 55_000;
+const SIMULATION_HARD_LIMIT_MS = 56_000;
 async function handler(req) {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -86,7 +90,12 @@ async function handler(req) {
       throw new Error(error.message);
     }
     const stats = { sent: 0, unconfirmed: 0, rejected: 0, failed: 0, requeued: 0 };
-    await Promise.all((apis ?? []).map((api) => runApi(db, { ...api, ...server }, deadline, stats)));
+    await Promise.all((apis ?? []).map((api) => runApi(
+      db,
+      { ...api, ...server, hardLimit: startedAt + SIMULATION_HARD_LIMIT_MS },
+      api.virtual_job_id ? startedAt + SIMULATION_BUDGET_MS : deadline,
+      stats,
+    )));
     await rpc(db, 'wa_sweep');
     return json({ ok: true, queued, simulated_queued: simulated, in_window: inWindow, apis: apis?.length ?? 0, ...stats });
   }
@@ -117,7 +126,7 @@ async function runApi(db, api, deadline, stats) {
     }
     // Una sesión virtual jamás llega a OpenWA, venga lo que venga en el mensaje.
     const result = claim.simulation || api.virtual_job_id
-      ? await simulateSend(claim.simulation)
+      ? await simulateSend(claim.simulation, api.hardLimit)
       : await sendText(api, claim.phone, claim.text);
     await rpc(db, 'wa_finish_message', {
       p_message_id: claim.message_id,
@@ -134,10 +143,10 @@ async function runApi(db, api, deadline, stats) {
   }
 }
 /** Imita un envío: espera la demora de respuesta (±30 %) y sortea el resultado según los porcentajes. */
-async function simulateSend(simulation) {
+async function simulateSend(simulation, hardLimit) {
   const responseMs = simulation?.response_ms ?? 0;
   if (responseMs > 0) {
-    await sleep(Math.round(responseMs * (0.7 + Math.random() * 0.6)));
+    await sleep(Math.max(0, Math.min(Math.round(responseMs * (0.7 + Math.random() * 0.6)), hardLimit - Date.now())));
   }
   let roll = Math.random() * 100;
   for (const [outcome, percent, error] of [

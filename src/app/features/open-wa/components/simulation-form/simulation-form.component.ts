@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, model } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 
 import { SimulationConfig } from '../../models/broadcast.model';
@@ -10,7 +9,7 @@ import { DEFAULT_SIMULATION, MAX_RESPONSE_MS, MAX_VIRTUAL_SESSIONS } from '../..
 /** Opciones de un envío de prueba: sesiones virtuales, demora de respuesta y mezcla de resultados. */
 @Component({
   selector: 'app-simulation-form',
-  imports: [FormsModule, MatFormFieldModule, MatIconModule, MatInputModule],
+  imports: [FormsModule, MatFormFieldModule, MatInputModule],
   templateUrl: './simulation-form.component.html',
   host: { class: 'block' },
   changeDetection: ChangeDetectionStrategy.OnPush,

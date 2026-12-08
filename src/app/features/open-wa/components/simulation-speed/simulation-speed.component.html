@@ -1,0 +1,65 @@
+<mat-card appearance="outlined">
+  <mat-card-header>
+    <mat-card-title>{{ editable() ? 'Velocidad de la prueba' : 'Estimación de producción' }}</mat-card-title>
+  </mat-card-header>
+  <mat-card-content class="flex flex-column gap-3 pt-3">
+    @if (editable()) {
+      <div class="flex align-items-center gap-3 flex-wrap">
+        <app-speed-toggle [speed]="speed()" [disabled]="busy()" (speedChange)="changed.emit({ speed: $event })" />
+        <span class="text-sm text-color-secondary">
+          Divide las esperas y la demora solo en esta prueba; no cambia la estimación de producción.
+        </span>
+      </div>
+
+      <mat-expansion-panel class="mat-elevation-z0 border-1 surface-border">
+        <mat-expansion-panel-header>
+          <mat-panel-title>Ajustar valores</mat-panel-title>
+        </mat-expansion-panel-header>
+        <div class="flex flex-column gap-3">
+          <app-simulation-form [value]="draft().config" (valueChange)="patch({ config: $event })" />
+          <div class="grid">
+            <div class="col-12 md:col-6">
+              <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+                <mat-label>Espera base (segundos)</mat-label>
+                <input matInput type="number" min="0" max="600" [ngModel]="draft().baseSeconds" (ngModelChange)="patch({ baseSeconds: $event })" />
+              </mat-form-field>
+            </div>
+            <div class="col-12 md:col-6">
+              <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+                <mat-label>Aleatorio extra (0 a N segundos)</mat-label>
+                <input matInput type="number" min="0" max="600" [ngModel]="draft().jitterSeconds" (ngModelChange)="patch({ jitterSeconds: $event })" />
+              </mat-form-field>
+            </div>
+          </div>
+          <div class="flex align-items-center justify-content-end gap-3 flex-wrap">
+            <span class="text-sm text-color-secondary">Las sesiones nuevas entran en el siguiente minuto.</span>
+            <button matButton="filled" type="button" [disabled]="!dirty() || !valid() || busy()" (click)="apply()">Aplicar</button>
+          </div>
+        </div>
+      </mat-expansion-panel>
+    }
+
+    <div class="app-callout" role="status">
+      <mat-icon>schedule</mat-icon>
+      <div class="flex flex-column gap-2">
+        <div class="flex align-items-center gap-2 flex-wrap">
+          <span>En producción, estos {{ job().total.toLocaleString('es') }} mensajes con</span>
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="app-dense w-8rem">
+            <mat-label>Teléfonos</mat-label>
+            <input matInput type="number" min="1" step="1" [ngModel]="phones()" (ngModelChange)="phones.set($event)" />
+          </mat-form-field>
+        </div>
+        @if (production(); as p) {
+          <span>
+            tardarían unos <strong>{{ p.duration }}</strong> de envío:
+            <strong>{{ p.days }} {{ p.days === 1 ? 'día' : 'días' }}</strong> enviando de {{ job().window_start }} a
+            {{ job().window_end }}.
+          </span>
+        } @else {
+          <span>Indica cuántos teléfonos usarías.</span>
+        }
+        <span class="text-sm text-color-secondary">Es un cálculo: no incluye caídas de sesiones ni reintentos.</span>
+      </div>
+    </div>
+  </mat-card-content>
+</mat-card>

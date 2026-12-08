@@ -157,6 +157,17 @@
           <mat-step label="APIs y ritmo" [completed]="planValid()">
             <div class="flex flex-column gap-3 pt-3">
               @if (simulate()) {
+                <div class="app-callout">
+                  <mat-icon>science</mat-icon>
+                  <span>
+                    Simulación: no se envía nada por WhatsApp y funciona a cualquier hora. La espera y la demora son las de
+                    producción; la velocidad solo acelera la prueba y se puede cambiar mientras corre.
+                  </span>
+                </div>
+                <div class="flex align-items-center gap-3 flex-wrap">
+                  <span class="font-medium">Velocidad de la prueba</span>
+                  <app-speed-toggle [speed]="simulation().speed" (speedChange)="setSpeed($event)" />
+                </div>
                 <app-simulation-form [(value)]="simulation" />
               }
               <app-send-plan
@@ -165,6 +176,8 @@
                 [count]="selectedRecipients().length"
                 [selected]="selectedApiIds()"
                 [virtualSessions]="simulate() ? simulation().sessions : null"
+                [speed]="simulation().speed"
+                [responseSeconds]="simulation().response_ms / 1000"
                 [(baseSeconds)]="baseSeconds"
                 [(jitterSeconds)]="jitterSeconds"
                 (toggled)="toggleApi($event)"

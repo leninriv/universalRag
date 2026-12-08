@@ -1,15 +1,39 @@
+/** Respuesta típica de OpenWA y trabajo por minuto del worker cuando no se indican. */
+const ASSUMED_RESPONSE_SECONDS = 1;
+export const DEFAULT_WORKER_SECONDS = 20;
+
 /**
- * Segundos que tardará un envío: cada API manda un mensaje cada `base + aleatorio(0..jitter)` s (media
- * `base + jitter / 2`) y todas trabajan en paralelo, así que se reparten los mensajes entre ellas.
- * No cuenta las horas fuera de la franja de envío.
+ * Segundos que tardará un envío. Cada API manda un mensaje cada `base + aleatorio(0..jitter) + respuesta` s, pero
+ * el worker solo trabaja `workerSeconds` de cada minuto: en ese rato caben `ceil(workerSeconds / ciclo)` mensajes y
+ * el resto del minuto no sale nada. Todas las APIs trabajan en paralelo. No cuenta las horas fuera de la franja.
  */
-export function estimateSeconds(messages: number, apis: number, baseSeconds: number, jitterSeconds: number): number {
-  if (messages <= 0 || apis <= 0) {
+export function estimateSeconds(
+  messages: number,
+  apis: number,
+  baseSeconds: number,
+  jitterSeconds: number,
+  responseSeconds = ASSUMED_RESPONSE_SECONDS,
+  workerSeconds = DEFAULT_WORKER_SECONDS,
+): number {
+  const cycle = baseSeconds + jitterSeconds / 2 + responseSeconds;
+  if (messages <= 0 || apis <= 0 || cycle <= 0) {
     return 0;
   }
-  const average = baseSeconds + jitterSeconds / 2;
   // La primera de cada API sale sin espera.
-  return Math.max(0, Math.ceil(messages / apis) - 1) * average;
+  const waits = Math.ceil(messages / apis) - 1;
+  if (cycle >= 60) {
+    return waits * Math.ceil(cycle / 60) * 60;
+  }
+  const perMinute = Math.ceil(workerSeconds / cycle);
+  // Si esos mensajes ocupan todo el minuto, el envío es continuo.
+  return perMinute * cycle >= 60 ? waits * cycle : Math.floor(waits / perMinute) * 60 + (waits % perMinute) * cycle;
+}
+
+/** Días que ocupa un envío de `seconds` si solo se envía en la franja diaria `HH:MM` (iguales = todo el día). */
+export function windowDays(seconds: number, windowStart: string, windowEnd: string): number {
+  const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  const open = (minutes(windowEnd) - minutes(windowStart) + 1440) % 1440 || 1440;
+  return Math.max(1, Math.ceil(seconds / (open * 60)));
 }
 
 /**

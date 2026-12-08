@@ -8,7 +8,8 @@ import { RouterLink } from '@angular/router';
 
 import { WhatsappApi, WhatsappSettings } from '../../models/whatsapp-api.model';
 import { canSend } from '../../utils/api-status';
-import { estimateSeconds, formatDuration } from '../../utils/broadcast-plan';
+import { DEFAULT_WORKER_SECONDS, estimateSeconds, formatDuration } from '../../utils/broadcast-plan';
+import { SIMULATION_WORKER_SECONDS, accelerate } from '../../utils/simulation';
 import { ApiStatusChipComponent } from '../api-status-chip/api-status-chip.component';
 
 /**
@@ -32,6 +33,9 @@ export class SendPlanComponent {
   readonly selected = input.required<ReadonlySet<string>>();
   /** Sesiones virtuales de un envío de prueba; `null` = envío real. */
   readonly virtualSessions = input<number | null>(null);
+  /** Velocidad y demora de respuesta de la prueba. */
+  readonly speed = input(1);
+  readonly responseSeconds = input(1);
   readonly baseSeconds = model(8);
   readonly jitterSeconds = model(7);
   readonly toggled = output<string>();
@@ -39,8 +43,19 @@ export class SendPlanComponent {
   protected readonly enabledApis = computed(() => this.apis().filter((api) => api.enabled));
   /** APIs (o sesiones virtuales) que se repartirán los mensajes. */
   protected readonly senders = computed(() => this.virtualSessions() ?? this.selected().size);
-  protected readonly estimate = computed(() =>
-    formatDuration(estimateSeconds(this.count(), this.senders(), this.baseSeconds(), this.jitterSeconds())),
-  );
+  protected readonly estimate = computed(() => {
+    const virtual = this.virtualSessions() !== null;
+    const speed = virtual ? this.speed() : 1;
+    return formatDuration(
+      estimateSeconds(
+        this.count(),
+        this.senders(),
+        accelerate(this.baseSeconds(), speed),
+        accelerate(this.jitterSeconds(), speed),
+        virtual ? accelerate(this.responseSeconds(), speed) : undefined,
+        virtual ? SIMULATION_WORKER_SECONDS : (this.settings()?.worker_budget_seconds ?? DEFAULT_WORKER_SECONDS),
+      ),
+    );
+  });
   protected readonly canSend = canSend;
 }

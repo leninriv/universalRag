@@ -108,42 +108,18 @@
         </mat-card-content>
       </mat-card>
 
-      <!-- Estado y avance de cada API -->
-      <mat-card appearance="outlined">
-        <mat-card-header>
-          <mat-card-title>APIs</mat-card-title>
-        </mat-card-header>
-        <mat-card-content class="pt-3">
-          @if (j.apis.length === 0) {
-            <p class="m-0 text-color-secondary">
-              No hay APIs activas para este envío. <a routerLink="/open-wa/apis">Administra las APIs</a>.
-            </p>
-          } @else {
-            <div class="flex flex-column gap-3">
-              @for (api of j.apis; track api.id) {
-                <div class="flex align-items-center justify-content-between gap-3 flex-wrap">
-                  <div class="flex align-items-center gap-2">
-                    <span class="font-medium">{{ api.name }}</span>
-                    <app-api-status-chip [status]="api.status" />
-                    @if (!api.enabled) {
-                      <span class="text-sm text-color-secondary">(desactivada)</span>
-                    }
-                  </div>
-                  <span class="text-sm text-color-secondary">
-                    {{ api.sent.toLocaleString('es') }} enviados
-                    @if (api.rejected > 0) {
-                      · {{ api.rejected.toLocaleString('es') }} rechazados
-                    }
-                    @if (api.failed > 0) {
-                      · {{ api.failed.toLocaleString('es') }} fallidos
-                    }
-                  </span>
-                </div>
-              }
-            </div>
-          }
-        </mat-card-content>
-      </mat-card>
+      @if (j.simulation) {
+        <app-simulation-speed
+          [job]="j"
+          [workerSeconds]="workerSeconds()"
+          [editable]="canCancel() || canRetry()"
+          [busy]="acting()"
+          (changed)="changeSimulation($event)"
+        />
+      }
+
+      <!-- Qué hace cada teléfono, en vivo -->
+      <app-session-board [live]="live()" [failed]="liveFailed()" />
 
       <!-- Historial -->
       <mat-card appearance="outlined">

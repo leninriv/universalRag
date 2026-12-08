@@ -16,32 +16,51 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { Router, RouterLink } from '@angular/router';
-import { EMPTY, Subject, catchError, debounceTime, distinctUntilChanged, filter, forkJoin, map, merge, switchMap, timer } from 'rxjs';
+import {
+  EMPTY,
+  Subject,
+  catchError,
+  debounceTime,
+  distinctUntilChanged,
+  exhaustMap,
+  filter,
+  forkJoin,
+  map,
+  merge,
+  switchMap,
+  timer,
+} from 'rxjs';
 
 import { httpErrorMessage } from '../../../../core/utils/http-error';
 import { TopbarContentDirective } from '../../../../layout/topbar/topbar-content.directive';
 import { ConfirmDialogComponent, ConfirmDialogData } from '../../../../shared/components/confirm-dialog/confirm-dialog.component';
-import { ApiStatusChipComponent } from '../../components/api-status-chip/api-status-chip.component';
 import { OpenWaTabsComponent } from '../../components/open-wa-tabs/open-wa-tabs.component';
+import { SessionBoardComponent } from '../../components/session-board/session-board.component';
+import { SimulationSpeedComponent } from '../../components/simulation-speed/simulation-speed.component';
 import { StatusChipComponent } from '../../components/status-chip/status-chip.component';
 import {
   BroadcastAction,
   BroadcastJobDetail,
+  BroadcastLive,
   BroadcastMessage,
   MessageStatus,
+  SimulationChanges,
 } from '../../models/broadcast.model';
 import { BroadcastService } from '../../services/broadcast.service';
+import { WhatsappApiService } from '../../services/whatsapp-api.service';
 import { canSend } from '../../utils/api-status';
-import { estimateSeconds, formatDuration, throughput } from '../../utils/broadcast-plan';
+import { DEFAULT_WORKER_SECONDS, estimateSeconds, formatDuration, throughput } from '../../utils/broadcast-plan';
 import { MESSAGE_STATUSES, isActiveStatus, messageStatusView, progressPercent } from '../../utils/broadcast-status';
 import { downloadText, toCsv } from '../../utils/csv';
+import { SIMULATION_WORKER_SECONDS, accelerate } from '../../utils/simulation';
 
 const REFRESH_EVERY_MS = 5_000;
+const LIVE_EVERY_MS = 1_500;
 const ALL_COLUMNS = ['phone', 'status', 'api', 'time', 'error'];
 const COMPACT_COLUMNS = ['phone', 'status'];
 
 /**
- * Seguimiento de un envío: avance, estado de cada API, historial de mensajes con filtros y acciones
+ * Seguimiento de un envío: avance, tablero en vivo de cada teléfono, historial de mensajes con filtros y acciones
  * (pausar, reanudar, cancelar, reintentar fallidos y, si es una simulación, eliminar). El estado sale del servidor, así que al reabrir la
  * página se ve el progreso real. Se actualiza solo mientras el envío siga en curso.
  */
@@ -62,8 +81,9 @@ const COMPACT_COLUMNS = ['phone', 'status'];
     MatTableModule,
     RouterLink,
     TopbarContentDirective,
-    ApiStatusChipComponent,
     OpenWaTabsComponent,
+    SessionBoardComponent,
+    SimulationSpeedComponent,
     StatusChipComponent,
   ],
   templateUrl: './broadcast-detail-page.component.html',
@@ -74,6 +94,7 @@ export class BroadcastDetailPageComponent {
   private readonly broadcasts = inject(BroadcastService);
   private readonly dialog = inject(MatDialog);
   private readonly router = inject(Router);
+  private readonly apiService = inject(WhatsappApiService);
   private readonly snackBar = inject(MatSnackBar);
 
   /** Id del envío (parámetro de ruta). */
@@ -83,6 +104,8 @@ export class BroadcastDetailPageComponent {
   protected readonly messages = signal<BroadcastMessage[]>([]);
   protected readonly total = signal(0);
   protected readonly error = signal<string | null>(null);
+  protected readonly live = signal<BroadcastLive | null>(null);
+  protected readonly liveFailed = signal(false);
   protected readonly acting = signal(false);
   protected readonly exporting = signal(false);
 
@@ -137,8 +160,19 @@ export class BroadcastDetailPageComponent {
     if (!job || job.status !== 'running' || job.counts.queued === 0 || apis === 0) {
       return null;
     }
-    return formatDuration(estimateSeconds(job.counts.queued, apis, job.base_delay_ms / 1000, job.jitter_ms / 1000));
+    // En una simulación cuentan la velocidad elegida y el tiempo de las sesiones virtuales.
+    const speed = job.simulation ? (job.simulation.speed ?? 1) : 1;
+    const seconds = estimateSeconds(
+      job.counts.queued,
+      apis,
+      accelerate(job.base_delay_ms / 1000, speed),
+      accelerate(job.jitter_ms / 1000, speed),
+      job.simulation ? accelerate(job.simulation.response_ms / 1000, speed) : undefined,
+      job.simulation ? SIMULATION_WORKER_SECONDS : this.workerSeconds(),
+    );
+    return seconds > 0 ? formatDuration(seconds) : null;
   });
+  protected readonly workerSeconds = computed(() => this.apiService.settings()?.worker_budget_seconds ?? DEFAULT_WORKER_SECONDS);
   /** Cuánto lleva (o tardó) el envío y a qué ritmo, para medir. Se recalcula con cada actualización. */
   protected readonly measured = computed(() => {
     const job = this.job();
@@ -164,6 +198,7 @@ export class BroadcastDetailPageComponent {
   private readonly reload$ = new Subject<void>();
 
   constructor() {
+    this.apiService.loadSettings();
     // El buscador espera a que se deje de escribir; los demás filtros recargan al instante.
     effect(() => {
       this.statusFilter();
@@ -203,6 +238,25 @@ export class BroadcastDetailPageComponent {
         this.total.set(page.total);
         this.error.set(null);
       });
+
+    // El tablero se consulta aparte y más seguido; `exhaustMap` no encima peticiones si el servidor tarda.
+    timer(0, LIVE_EVERY_MS)
+      .pipe(
+        filter(() => !document.hidden && this.shouldPollLive()),
+        exhaustMap(() =>
+          this.broadcasts.live(this.jobId()).pipe(
+            catchError(() => {
+              this.liveFailed.set(true);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((live) => {
+        this.live.set(live);
+        this.liveFailed.set(false);
+      });
   }
 
   protected onPage(event: PageEvent): void {
@@ -237,6 +291,21 @@ export class BroadcastDetailPageComponent {
       error: (error: unknown) => {
         this.acting.set(false);
         this.snackBar.open(httpErrorMessage(error, 'No se pudo completar la acción.'), 'Cerrar', { duration: 5000 });
+      },
+    });
+  }
+
+  /** Cambia la simulación en curso. */
+  protected changeSimulation(changes: SimulationChanges): void {
+    this.acting.set(true);
+    this.broadcasts.updateSimulation(this.jobId(), changes).subscribe({
+      next: () => {
+        this.acting.set(false);
+        this.reload$.next();
+      },
+      error: (error: unknown) => {
+        this.acting.set(false);
+        this.snackBar.open(httpErrorMessage(error, 'No se pudo cambiar la simulación.'), 'Cerrar', { duration: 5000 });
       },
     });
   }
@@ -311,6 +380,21 @@ export class BroadcastDetailPageComponent {
 
   private currentFilter() {
     return { status: this.statusFilter() || null, apiId: this.apiFilter() || null, search: this.search() };
+  }
+
+  /**
+   * El tablero se actualiza con el envío en curso; además, hasta reflejar un cambio de estado (pausa, fin,
+   * reintento) y mientras quede un mensaje a medio enviar.
+   */
+  private shouldPollLive(): boolean {
+    const live = this.live();
+    const status = this.job()?.status;
+    return (
+      live === null ||
+      live.status === 'running' ||
+      (status !== undefined && status !== live.status) ||
+      live.sessions.some((session) => session.current !== null)
+    );
   }
 
   /** Se refresca solo mientras el envío cambia (o aún no se cargó). */
