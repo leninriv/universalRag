@@ -35,6 +35,18 @@ export type MessageStatus = 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'rej
 /** Mensajes de un envío por estado. */
 export type BroadcastCounts = Record<MessageStatus, number>;
 
+/** Envío de prueba: el servidor no envía nada por WhatsApp e imita las respuestas. */
+export interface SimulationConfig {
+  /** Sesiones virtuales que reparten la cola. */
+  sessions: number;
+  /** Demora media de cada respuesta simulada (±30 %). */
+  response_ms: number;
+  /** Porcentajes por intento; el resto queda como enviado. */
+  unconfirmed_pct: number;
+  rejected_pct: number;
+  failed_pct: number;
+}
+
 /** Un envío en el listado. */
 export interface BroadcastJob {
   id: string;
@@ -45,6 +57,8 @@ export interface BroadcastJob {
   jitter_ms: number;
   created_at: string;
   finished_at: string | null;
+  /** `null` = envío real. */
+  simulation: SimulationConfig | null;
   counts: BroadcastCounts;
 }
 

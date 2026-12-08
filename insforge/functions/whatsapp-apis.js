@@ -10,6 +10,8 @@
  * navegador. La lista que ve el usuario sale siempre de OpenWA (acción `refresh`): los clientes no leen
  * `public.whatsapp_apis`. Esa tabla es el estado del motor de envíos por sesión (interruptor `enabled`,
  * reloj y candado del worker, id que referencian los mensajes) y `refresh` la deja igual a OpenWA.
+ * Las filas con `virtual_job_id` son sesiones virtuales de envíos simulados: no existen en OpenWA y esta
+ * función no las lista ni las toca.
  *
  *  - refresh         {}                Lee `GET /api/sessions` y sincroniza el espejo: agrega las sesiones
  *                                      nuevas, actualiza el estado y quita las que ya no existen en OpenWA.
@@ -18,7 +20,7 @@
  *                                      espera el escaneo (`qr_ready`) incluye el QR como data URL.
  *  - update          { id, enabled }   Activa o desactiva la sesión para los envíos.
  *  - delete          { id }            Solo si NO está conectada: la elimina de OpenWA y del espejo.
- *  - update-settings { base_delay_ms?, jitter_ms?, window_start?, window_end?, timezone? }
+ *  - update-settings { base_delay_ms?, jitter_ms?, window_start?, window_end?, timezone?, worker_budget_seconds? }
  *
  * Responde { apis } (refresh), { api } (create/update), { api, qr } (connect), { settings } o { ok }.
  * Estado de una sesión de OpenWA: ready = conectada.
@@ -109,7 +111,7 @@ async function refresh(db, server) {
     throw new ApiError(`OpenWA no devolvió la lista de sesiones (respondió ${response.status}). Revisa el secret OPENWA_URL.`, 502);
   }
   const sessions = body.filter((session) => typeof session?.id === 'string' && typeof session.status === 'string');
-  const { data: rows, error } = await db.database.from('whatsapp_apis').select('id, session_id');
+  const { data: rows, error } = await db.database.from('whatsapp_apis').select('id, session_id').is('virtual_job_id', null);
   if (error) {
     throw dbError(error, 'No se pudo leer las sesiones.');
   }
@@ -132,7 +134,11 @@ async function refresh(db, server) {
   if (failed) {
     throw dbError(failed, 'No se pudo sincronizar las sesiones.');
   }
-  const { data: apis, error: listError } = await db.database.from('whatsapp_apis').select(PUBLIC_COLUMNS).order('created_at');
+  const { data: apis, error: listError } = await db.database
+    .from('whatsapp_apis')
+    .select(PUBLIC_COLUMNS)
+    .is('virtual_job_id', null)
+    .order('created_at');
   if (listError) {
     throw dbError(listError, 'No se pudo leer las sesiones.');
   }
@@ -203,6 +209,7 @@ async function update(db, body) {
     .from('whatsapp_apis')
     .update({ enabled: body.enabled })
     .eq('id', id)
+    .is('virtual_job_id', null)
     .select(PUBLIC_COLUMNS);
   if (error) {
     throw dbError(error, 'No se pudo actualizar la sesión.');
@@ -235,14 +242,15 @@ async function remove(db, server, body) {
 }
 async function updateSettings(db, body) {
   const patch = { updated_at: new Date().toISOString() };
-  for (const [field, min, max] of [
-    ['base_delay_ms', 1000, 600000],
-    ['jitter_ms', 0, 600000],
+  for (const [field, min, max, unit] of [
+    ['base_delay_ms', 1000, 600000, 'milisegundos'],
+    ['jitter_ms', 0, 600000, 'milisegundos'],
+    ['worker_budget_seconds', 5, 30, 'segundos'],
   ]) {
     if (body[field] !== undefined) {
       const value = body[field];
       if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-        throw new ApiError(`\`${field}\` debe ser un entero entre ${min} y ${max} (milisegundos).`, 400);
+        throw new ApiError(`\`${field}\` debe ser un entero entre ${min} y ${max} (${unit}).`, 400);
       }
       patch[field] = value;
     }
@@ -359,7 +367,11 @@ function parseId(value) {
   return value;
 }
 async function findApi(db, id) {
-  const { data, error } = await db.database.from('whatsapp_apis').select('id, session_id').eq('id', id);
+  const { data, error } = await db.database
+    .from('whatsapp_apis')
+    .select('id, session_id')
+    .eq('id', id)
+    .is('virtual_job_id', null);
   if (error) {
     throw dbError(error, 'No se pudo leer la sesión.');
   }

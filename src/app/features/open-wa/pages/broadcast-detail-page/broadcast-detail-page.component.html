@@ -25,6 +25,9 @@
           <div class="flex flex-column md:flex-row md:align-items-center justify-content-between gap-3">
             <div class="flex align-items-center gap-3 flex-wrap">
               <app-status-chip kind="job" [status]="j.status" />
+              @if (j.simulation) {
+                <app-status-chip kind="simulation" />
+              }
               <span class="text-color-secondary">
                 Creado {{ j.created_at | date: 'dd/MM/yyyy HH:mm' }} · espera {{ j.base_delay_ms / 1000 }}–{{ (j.base_delay_ms + j.jitter_ms) / 1000 }} s por API
               </span>
@@ -54,6 +57,12 @@
                   Cancelar
                 </button>
               }
+              @if (j.simulation) {
+                <button matButton type="button" [disabled]="acting()" (click)="remove()">
+                  <mat-icon>delete</mat-icon>
+                  Eliminar
+                </button>
+              }
             </div>
           </div>
 
@@ -66,6 +75,12 @@
               }
             </div>
           </div>
+
+          @if (measured(); as m) {
+            <div class="text-sm text-color-secondary">
+              {{ j.finished_at ? 'Duró' : 'Transcurrido' }} {{ m.duration }} · {{ m.perMinute }} mensajes por minuto
+            </div>
+          }
 
           @if (waiting(); as reason) {
             <div class="app-callout" role="status">

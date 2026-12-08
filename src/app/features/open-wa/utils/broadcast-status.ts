@@ -7,6 +7,9 @@ export interface StatusView {
   tone: 'ok' | 'warn' | 'error' | 'neutral';
 }
 
+/** Marca de los envíos de prueba. */
+export const SIMULATION_VIEW: StatusView = { label: 'Simulación', icon: 'science', tone: 'neutral' };
+
 const JOB_VIEWS: Record<BroadcastStatus, StatusView> = {
   running: { label: 'En curso', icon: 'sync', tone: 'warn' },
   paused: { label: 'En pausa', icon: 'pause_circle', tone: 'warn' },
