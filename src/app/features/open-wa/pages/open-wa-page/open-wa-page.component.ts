@@ -4,8 +4,11 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatDialog } from '@angular/material/dialog';
+import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatSelectModule } from '@angular/material/select';
@@ -26,11 +29,12 @@ import { MessageEditorComponent } from '../../components/message-editor/message-
 import { OpenWaTabsComponent } from '../../components/open-wa-tabs/open-wa-tabs.component';
 import { RecipientTableComponent } from '../../components/recipient-table/recipient-table.component';
 import { SendPlanComponent } from '../../components/send-plan/send-plan.component';
+import { SimulationFormComponent } from '../../components/simulation-form/simulation-form.component';
 import { OutgoingMessage, SheetData } from '../../models/broadcast.model';
 import { BroadcastService } from '../../services/broadcast.service';
 import { WhatsappApiService } from '../../services/whatsapp-api.service';
 import { canSend } from '../../utils/api-status';
-import { MAX_MESSAGE_LENGTH } from '../../utils/limits';
+import { MAX_MESSAGE_LENGTH, MAX_RECIPIENTS } from '../../utils/limits';
 import { buildMessages, buildRecipients, renderMessage, unknownVariables } from '../../utils/recipients';
 import {
   SPREADSHEET_ACCEPT,
@@ -40,6 +44,7 @@ import {
   readSheet,
   readWorkbook,
 } from '../../utils/spreadsheet';
+import { DEFAULT_SIMULATION, buildTestSheet, isSimulationValid, isTestCountValid } from '../../utils/simulation';
 
 const EXAMPLES_PER_COLUMN = 3;
 
@@ -48,6 +53,9 @@ const EXAMPLES_PER_COLUMN = 3;
  * teléfonos, 3) elegir destinatarios, 4) escribir el mensaje (con variables), 5) elegir las APIs y el ritmo.
  * Al enviar se crea el envío en el servidor (cola + worker) y se pasa a su pantalla de seguimiento: el envío
  * continúa aunque se cierre el navegador.
+ *
+ * Con "Simulación" marcada no se envía nada por WhatsApp (sesiones virtuales en el servidor) y se pueden generar
+ * destinatarios de prueba en lugar de cargar un archivo.
  */
 
 @Component({
@@ -56,7 +64,10 @@ const EXAMPLES_PER_COLUMN = 3;
     FormsModule,
     MatButtonModule,
     MatCardModule,
+    MatCheckboxModule,
+    MatFormFieldModule,
     MatIconModule,
+    MatInputModule,
     MatProgressSpinnerModule,
     MatRadioModule,
     MatSelectModule,
@@ -67,6 +78,7 @@ const EXAMPLES_PER_COLUMN = 3;
     OpenWaTabsComponent,
     RecipientTableComponent,
     SendPlanComponent,
+    SimulationFormComponent,
   ],
   templateUrl: './open-wa-page.component.html',
   host: { class: 'block h-full overflow-y-auto' },
@@ -89,7 +101,17 @@ export class OpenWaPageComponent {
     { initialValue: false },
   );
 
-  // Paso 1: archivo
+  // Paso 1: archivo (o destinatarios generados, solo en simulación)
+  protected readonly simulate = signal(false);
+  protected readonly maxRecipients = MAX_RECIPIENTS;
+  protected readonly testCount = signal(1000);
+  protected readonly testCountValid = computed(() => isTestCountValid(this.testCount()));
+  private readonly generatedCount = signal<number | null>(null);
+  /** Nunca existe fuera de la simulación: los teléfonos inventados no se pueden enviar de verdad. */
+  protected readonly testSheet = computed(() => {
+    const count = this.generatedCount();
+    return this.simulate() && count !== null ? buildTestSheet(count) : null;
+  });
   private readonly workbook = signal<WorkBook | null>(null);
   protected readonly fileName = signal('');
   protected readonly reading = signal(false);
@@ -107,7 +129,7 @@ export class OpenWaPageComponent {
       return { sheet: null, error: errorText(error) };
     }
   });
-  protected readonly sheet = computed(() => this.sheetResult().sheet);
+  protected readonly sheet = computed(() => this.testSheet() ?? this.sheetResult().sheet);
   protected readonly sheetError = computed(() => this.sheetResult().error);
   protected readonly headers = computed(() => this.sheet()?.headers ?? []);
 
@@ -165,6 +187,7 @@ export class OpenWaPageComponent {
   );
 
   // Paso 5: APIs y ritmo (por defecto, todas las conectadas y los valores de la configuración)
+  protected readonly simulation = signal(DEFAULT_SIMULATION);
   private readonly chosenApiIds = signal<ReadonlySet<string> | null>(null);
   protected readonly selectedApiIds = computed<ReadonlySet<string>>(() => {
     const chosen = this.chosenApiIds();
@@ -179,7 +202,7 @@ export class OpenWaPageComponent {
   protected readonly jitterSeconds = linkedSignal(() => (this.apiService.settings()?.jitter_ms ?? 7000) / 1000);
   protected readonly planValid = computed(
     () =>
-      this.selectedApiIds().size > 0 &&
+      (this.simulate() ? isSimulationValid(this.simulation()) : this.selectedApiIds().size > 0) &&
       isSeconds(this.baseSeconds(), 1) &&
       isSeconds(this.jitterSeconds(), 0),
   );
@@ -200,6 +223,7 @@ export class OpenWaPageComponent {
     this.fileError.set(null);
     try {
       const workbook = await readWorkbook(file);
+      this.generatedCount.set(null);
       this.workbook.set(workbook);
       this.fileName.set(file.name);
     } catch (error) {
@@ -209,6 +233,24 @@ export class OpenWaPageComponent {
     } finally {
       this.reading.set(false);
     }
+  }
+
+  protected setSimulate(simulate: boolean): void {
+    this.simulate.set(simulate);
+    if (!simulate) {
+      this.generatedCount.set(null);
+    }
+  }
+
+  /** Reemplaza el archivo por destinatarios inventados. */
+  protected generate(): void {
+    if (!this.testCountValid()) {
+      return;
+    }
+    this.workbook.set(null);
+    this.fileName.set('');
+    this.fileError.set(null);
+    this.generatedCount.set(this.testCount());
   }
 
   protected toggleApi(id: string): void {
@@ -223,14 +265,20 @@ export class OpenWaPageComponent {
     const recipients = this.selectedRecipients();
     const count = recipients.length;
     const apis = this.selectedApiIds().size;
-    this.dialog
-      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
-        data: {
+    const messages = count === 1 ? '1 mensaje' : `${count.toLocaleString('es')} mensajes`;
+    const data: ConfirmDialogData = this.simulate()
+      ? {
+          title: '¿Iniciar la simulación?',
+          message: `Se simulará el envío de ${messages} con ${this.simulation().sessions} sesiones virtuales. No se envía nada por WhatsApp.`,
+          confirmLabel: 'Simular',
+        }
+      : {
           title: '¿Enviar mensajes?',
-          message: `Se ${count === 1 ? 'enviará 1 mensaje' : `enviarán ${count.toLocaleString('es')} mensajes`} por WhatsApp con ${apis} ${apis === 1 ? 'API' : 'APIs'}. El envío continúa en el servidor aunque cierres esta página; podrás pausarlo o cancelarlo desde su pantalla de seguimiento.`,
+          message: `Se ${count === 1 ? 'enviará' : 'enviarán'} ${messages} por WhatsApp con ${apis} ${apis === 1 ? 'API' : 'APIs'}. El envío continúa en el servidor aunque cierres esta página; podrás pausarlo o cancelarlo desde su pantalla de seguimiento.`,
           confirmLabel: 'Enviar',
-        },
-      })
+        };
+    this.dialog
+      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, { data })
       .afterClosed()
       .pipe(filter(Boolean))
       .subscribe(() => this.createBroadcast(buildMessages(this.message(), recipients)));
@@ -240,11 +288,13 @@ export class OpenWaPageComponent {
   private createBroadcast(messages: OutgoingMessage[]): void {
     this.sending.set(true);
     this.sendError.set(null);
+    const testSheet = this.testSheet();
+    const name = testSheet ? `Prueba con ${testSheet.rows.length.toLocaleString('es')} destinatarios` : this.fileName();
     this.broadcasts
-      .create(this.fileName() || 'Envío por WhatsApp', messages, {
+      .create(name || 'Envío por WhatsApp', messages, {
         baseDelayMs: Math.round(this.baseSeconds() * 1000),
         jitterMs: Math.round(this.jitterSeconds() * 1000),
-        apiIds: [...this.selectedApiIds()],
+        ...(this.simulate() ? { simulation: this.simulation() } : { apiIds: [...this.selectedApiIds()] }),
       })
       .subscribe({
         next: (jobId) => {

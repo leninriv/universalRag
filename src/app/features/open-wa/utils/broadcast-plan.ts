@@ -12,6 +12,20 @@ export function estimateSeconds(messages: number, apis: number, baseSeconds: num
   return Math.max(0, Math.ceil(messages / apis) - 1) * average;
 }
 
+/**
+ * Ritmo real de un envío: segundos desde que se creó (hasta que terminó, o hasta `now`) y mensajes ya
+ * procesados por minuto. Incluye las pausas y las esperas entre invocaciones del worker.
+ */
+export function throughput(
+  processed: number,
+  createdAt: string,
+  finishedAt: string | null,
+  now = Date.now(),
+): { seconds: number; perMinute: number } {
+  const seconds = Math.max(0, ((finishedAt ? Date.parse(finishedAt) : now) - Date.parse(createdAt)) / 1000);
+  return { seconds, perMinute: seconds > 0 ? (processed * 60) / seconds : 0 };
+}
+
 /** "45 s", "12 min", "1 h 05 min". */
 export function formatDuration(totalSeconds: number): string {
   const seconds = Math.round(totalSeconds);

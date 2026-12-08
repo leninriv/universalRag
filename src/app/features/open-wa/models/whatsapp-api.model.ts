@@ -34,4 +34,6 @@ export interface WhatsappSettings {
   window_start: string;
   window_end: string;
   timezone: string;
+  /** Segundos que el worker dedica a enviar en cada minuto (5 a 30). */
+  worker_budget_seconds: number;
 }

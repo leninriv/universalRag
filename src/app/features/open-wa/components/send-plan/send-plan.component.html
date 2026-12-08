@@ -1,5 +1,5 @@
 <div class="flex flex-column gap-3">
-  <section>
+  <section [hidden]="virtualSessions() !== null">
     <h3 class="m-0 mb-2 text-base font-semibold">APIs que enviarán</h3>
     @if (enabledApis().length === 0) {
       <div class="app-callout app-callout-error" role="alert">
@@ -52,10 +52,10 @@
     <p class="m-0 mt-2 text-color-secondary line-height-3">
       Cada API espera entre <strong>{{ baseSeconds() }} s</strong> y <strong>{{ baseSeconds() + jitterSeconds() }} s</strong>
       entre un mensaje y el siguiente.
-      @if (selected().size > 0 && count() > 0) {
-        Con {{ selected().size }} {{ selected().size === 1 ? 'API' : 'APIs' }}, los
+      @if (senders() > 0 && count() > 0) {
+        Con {{ senders() }} {{ senders() === 1 ? 'API' : 'APIs' }}, los
         {{ count().toLocaleString('es') }} mensajes tardarían unos <strong>{{ estimate() }}</strong>
-        @if (settings(); as s) {
+        @if (virtualSessions() === null && settings(); as s) {
           (solo se envía de {{ s.window_start }} a {{ s.window_end }}, {{ s.timezone }})
         }.
       }

@@ -15,7 +15,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { EMPTY, Subject, catchError, debounceTime, distinctUntilChanged, filter, forkJoin, map, merge, switchMap, timer } from 'rxjs';
 
 import { httpErrorMessage } from '../../../../core/utils/http-error';
@@ -32,7 +32,7 @@ import {
 } from '../../models/broadcast.model';
 import { BroadcastService } from '../../services/broadcast.service';
 import { canSend } from '../../utils/api-status';
-import { estimateSeconds, formatDuration } from '../../utils/broadcast-plan';
+import { estimateSeconds, formatDuration, throughput } from '../../utils/broadcast-plan';
 import { MESSAGE_STATUSES, isActiveStatus, messageStatusView, progressPercent } from '../../utils/broadcast-status';
 import { downloadText, toCsv } from '../../utils/csv';
 
@@ -42,7 +42,7 @@ const COMPACT_COLUMNS = ['phone', 'status'];
 
 /**
  * Seguimiento de un envío: avance, estado de cada API, historial de mensajes con filtros y acciones
- * (pausar, reanudar, cancelar, reintentar fallidos). El estado sale del servidor, así que al reabrir la
+ * (pausar, reanudar, cancelar, reintentar fallidos y, si es una simulación, eliminar). El estado sale del servidor, así que al reabrir la
  * página se ve el progreso real. Se actualiza solo mientras el envío siga en curso.
  */
 @Component({
@@ -73,6 +73,7 @@ const COMPACT_COLUMNS = ['phone', 'status'];
 export class BroadcastDetailPageComponent {
   private readonly broadcasts = inject(BroadcastService);
   private readonly dialog = inject(MatDialog);
+  private readonly router = inject(Router);
   private readonly snackBar = inject(MatSnackBar);
 
   /** Id del envío (parámetro de ruta). */
@@ -137,6 +138,19 @@ export class BroadcastDetailPageComponent {
       return null;
     }
     return formatDuration(estimateSeconds(job.counts.queued, apis, job.base_delay_ms / 1000, job.jitter_ms / 1000));
+  });
+  /** Cuánto lleva (o tardó) el envío y a qué ritmo, para medir. Se recalcula con cada actualización. */
+  protected readonly measured = computed(() => {
+    const job = this.job();
+    if (!job) {
+      return null;
+    }
+    const { sent, unconfirmed, rejected, failed } = job.counts;
+    const { seconds, perMinute } = throughput(sent + unconfirmed + rejected + failed, job.created_at, job.finished_at);
+    return {
+      duration: formatDuration(seconds),
+      perMinute: perMinute.toLocaleString('es', { maximumFractionDigits: 1 }),
+    };
   });
   protected readonly canPause = computed(() => this.job()?.status === 'running');
   protected readonly canResume = computed(() => this.job()?.status === 'paused');
@@ -241,6 +255,31 @@ export class BroadcastDetailPageComponent {
       .afterClosed()
       .pipe(filter(Boolean))
       .subscribe(() => this.run('cancel'));
+  }
+
+  /** Borra un envío de simulación y vuelve al listado. */
+  protected remove(): void {
+    this.dialog
+      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        data: {
+          title: '¿Eliminar la simulación?',
+          message: 'Se borrarán el envío de prueba y su historial de mensajes.',
+          confirmLabel: 'Eliminar',
+          destructive: true,
+        },
+      })
+      .afterClosed()
+      .pipe(filter(Boolean))
+      .subscribe(() => {
+        this.acting.set(true);
+        this.broadcasts.remove(this.jobId()).subscribe({
+          next: () => void this.router.navigate(['/open-wa/envios']),
+          error: (error: unknown) => {
+            this.acting.set(false);
+            this.snackBar.open(httpErrorMessage(error, 'No se pudo eliminar el envío.'), 'Cerrar', { duration: 5000 });
+          },
+        });
+      });
   }
 
   /** Descarga el historial (con los filtros activos) como CSV. */

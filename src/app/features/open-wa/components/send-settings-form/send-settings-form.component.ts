@@ -15,7 +15,8 @@ const FALLBACK_TIME_ZONES = ['America/Guayaquil', 'America/Bogota', 'America/Lim
 
 /**
  * Ritmo y franja de envío por defecto: espera base + aleatorio (en segundos) entre mensajes de una misma API
- * y horario diario en que se envía. Cada envío puede cambiar el ritmo; la franja es global.
+ * y horario diario en que se envía, más los segundos por minuto que trabaja el worker. Cada envío puede cambiar
+ * el ritmo; la franja y el tiempo del worker son globales.
  */
 @Component({
   selector: 'app-send-settings-form',
@@ -33,6 +34,7 @@ export class SendSettingsFormComponent {
   protected readonly windowStart = signal('08:00');
   protected readonly windowEnd = signal('20:00');
   protected readonly timezone = signal('America/Guayaquil');
+  protected readonly workerSeconds = signal(20);
 
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -50,6 +52,9 @@ export class SendSettingsFormComponent {
       Number.isInteger(this.jitterSeconds()) &&
       this.jitterSeconds() >= 0 &&
       this.jitterSeconds() <= 600 &&
+      Number.isInteger(this.workerSeconds()) &&
+      this.workerSeconds() >= 5 &&
+      this.workerSeconds() <= 30 &&
       this.windowStart() !== '' &&
       this.windowEnd() !== '',
   );
@@ -65,6 +70,7 @@ export class SendSettingsFormComponent {
           this.windowStart.set(settings.window_start);
           this.windowEnd.set(settings.window_end);
           this.timezone.set(settings.timezone);
+          this.workerSeconds.set(settings.worker_budget_seconds ?? 20);
         });
       }
     });
@@ -83,6 +89,7 @@ export class SendSettingsFormComponent {
         window_start: this.windowStart(),
         window_end: this.windowEnd(),
         timezone: this.timezone(),
+        worker_budget_seconds: this.workerSeconds(),
       })
       .subscribe({
         next: () => {

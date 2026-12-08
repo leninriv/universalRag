@@ -11,6 +11,30 @@
           <!-- Paso 1: archivo -->
           <mat-step label="Archivo" [completed]="!!sheet()" [editable]="!sending()">
             <div class="flex flex-column gap-3 pt-3">
+              <mat-checkbox [checked]="simulate()" (change)="setSimulate($event.checked)">
+                Simulación (no enviar por WhatsApp)
+              </mat-checkbox>
+
+              @if (simulate()) {
+                <div class="flex align-items-center gap-2 flex-wrap">
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="app-dense w-full md:w-16rem">
+                    <mat-label>Destinatarios de prueba</mat-label>
+                    <input matInput type="number" min="1" [max]="maxRecipients" step="1" [ngModel]="testCount()" (ngModelChange)="testCount.set($event)" />
+                  </mat-form-field>
+                  <button matButton="outlined" type="button" [disabled]="!testCountValid()" (click)="generate()">
+                    <mat-icon>science</mat-icon>
+                    Generar
+                  </button>
+                  <span class="text-sm text-color-secondary">Hasta {{ maxRecipients.toLocaleString('es') }}, o carga un archivo.</span>
+                </div>
+              }
+              @if (testSheet(); as test) {
+                <div class="app-callout" role="status">
+                  <mat-icon>check_circle</mat-icon>
+                  <span>{{ test.rows.length.toLocaleString('es') }} destinatarios de prueba generados.</span>
+                </div>
+              }
+
               <app-file-drop-zone [accept]="accept" [hint]="hint" [multiple]="false" (filesSelected)="onFiles($event)" />
 
               @if (reading()) {
@@ -132,17 +156,21 @@
           <!-- Paso 5: APIs, ritmo y envío -->
           <mat-step label="APIs y ritmo" [completed]="planValid()">
             <div class="flex flex-column gap-3 pt-3">
+              @if (simulate()) {
+                <app-simulation-form [(value)]="simulation" />
+              }
               <app-send-plan
                 [apis]="apiService.apis()"
                 [settings]="apiService.settings()"
                 [count]="selectedRecipients().length"
                 [selected]="selectedApiIds()"
+                [virtualSessions]="simulate() ? simulation().sessions : null"
                 [(baseSeconds)]="baseSeconds"
                 [(jitterSeconds)]="jitterSeconds"
                 (toggled)="toggleApi($event)"
               />
 
-              @if (apiService.loadError(); as error) {
+              @if (!simulate() && apiService.loadError(); as error) {
                 <div class="app-callout app-callout-error" role="alert">
                   <mat-icon>error</mat-icon>
                   <span>{{ error }}</span>
@@ -165,8 +193,8 @@
                   (click)="send()"
                 >
                   <mat-progress-spinner progressIndicator mode="indeterminate" diameter="20" />
-                  <mat-icon>send</mat-icon>
-                  Enviar a {{ selectedRecipients().length }}
+                  <mat-icon>{{ simulate() ? 'science' : 'send' }}</mat-icon>
+                  {{ simulate() ? 'Simular' : 'Enviar a' }} {{ selectedRecipients().length }}
                 </button>
               </div>
             </div>

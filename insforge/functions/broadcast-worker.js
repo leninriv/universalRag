@@ -10,11 +10,14 @@
  *     --url https://insforge.admin.ocatgon.dpdns.org/functions/broadcast-worker --method POST \
  *     --headers '{"x-worker-secret":"<WORKER_SECRET>"}'
  *
+ * Envíos simulados (para probar cola, delays y volumen): usan sesiones virtuales propias, ignoran la franja y
+ * NUNCA llaman a OpenWA; `simulateSend` espera la demora configurada y sortea el resultado.
+ *
  * En cada invocación:
  *  1. `wa_sweep()`: cierra envíos terminados y marca `unconfirmed` lo que quedó a medias.
  *  2. Refresca el estado de las sesiones de OpenWA (ready = conectada).
- *  3. Si hay mensajes en cola y la franja horaria está abierta, cada API conectada trabaja en paralelo
- *     durante ~WORKER_BUDGET_MS (20 s): toma un mensaje (`wa_claim_message`), lo envía y registra el resultado
+ *  3. Si hay mensajes en cola (reales dentro de la franja horaria, o simulados), cada API conectada trabaja en
+ *     paralelo durante `whatsapp_settings.worker_budget_seconds` (por defecto 20 s): toma un mensaje (`wa_claim_message`), lo envía y registra el resultado
  *     (`wa_finish_message`), que fija cuándo le toca de nuevo (espera base + aleatorio). Ese reloj vive
  *     en la base de datos (`whatsapp_apis.next_send_at`), así que el ritmo continúa en la siguiente
  *     invocación sin perderse.
@@ -23,7 +26,7 @@
  * `disconnected`/`unreachable`/`failed`; las demás APIs siguen tomando mensajes.
  *
  * Secrets: API_KEY, INSFORGE_BASE_URL, WORKER_SECRET, OPENWA_URL y OPENWA_API_KEY (el único servidor OpenWA,
- * el mismo de `whatsapp-apis`) y, opcional, WORKER_BUDGET_MS (por defecto 20000).
+ * el mismo de `whatsapp-apis`).
  */
 
 /** Cliente con la API key de administrador (equivale a createAdminClient del SDK, que este runtime no inyecta). */
@@ -37,8 +40,8 @@ const corsHeaders = {
 };
 const OPENWA_TIMEOUT_MS = 10_000;
 const SEND_TIMEOUT_MS = 20_000;
-// El runtime corta cada función a los 60 s (WORKER_TIMEOUT_MS): refresco (10 s) + presupuesto + un envío (20 s) < 60 s.
-const DEFAULT_BUDGET_MS = 20_000;
+// El runtime corta cada función a los 60 s: refresco (10 s) + presupuesto (máx. 30 s en la BD) + un envío (20 s).
+const DEFAULT_BUDGET_SECONDS = 20;
 async function handler(req) {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -61,18 +64,21 @@ async function handler(req) {
     return json({ error: 'No autorizado.' }, 401);
   }
   const db = adminClient({ baseUrl, apiKey });
-  const budgetMs = Number(Deno.env.get('WORKER_BUDGET_MS')) || DEFAULT_BUDGET_MS;
-  const deadline = Date.now() + budgetMs;
+  const startedAt = Date.now();
   try {
+    const deadline = startedAt + (await budgetSeconds(db)) * 1000;
     await rpc(db, 'wa_sweep');
     await refreshStatuses(db, server);
     const pending = await rpc(db, 'wa_pending');
-    if (!pending?.queued || !pending.in_window) {
-      return json({ ok: true, queued: pending?.queued ?? 0, in_window: pending?.in_window ?? false, processed: 0 });
+    const queued = pending?.queued ?? 0;
+    const simulated = pending?.simulated_queued ?? 0;
+    const inWindow = pending?.in_window ?? false;
+    if (!simulated && !(queued && inWindow)) {
+      return json({ ok: true, queued, simulated_queued: simulated, in_window: inWindow, processed: 0 });
     }
     const { data: apis, error } = await db.database
       .from('whatsapp_apis')
-      .select('id, name, session_id')
+      .select('id, name, session_id, virtual_job_id')
       .eq('enabled', true)
       .eq('status', 'ready');
     if (error) {
@@ -81,7 +87,7 @@ async function handler(req) {
     const stats = { sent: 0, unconfirmed: 0, rejected: 0, failed: 0, requeued: 0 };
     await Promise.all((apis ?? []).map((api) => runApi(db, { ...api, ...server }, deadline, stats)));
     await rpc(db, 'wa_sweep');
-    return json({ ok: true, queued: pending.queued, in_window: true, apis: apis?.length ?? 0, ...stats });
+    return json({ ok: true, queued, simulated_queued: simulated, in_window: inWindow, apis: apis?.length ?? 0, ...stats });
   }
   catch (error) {
     console.error('broadcast-worker failed', error);
@@ -108,7 +114,10 @@ async function runApi(db, api, deadline, stats) {
     if (claim.status !== 'claimed' || !claim.message_id || !claim.phone || !claim.text) {
       return;
     }
-    const result = await sendText(api, claim.phone, claim.text);
+    // Una sesión virtual jamás llega a OpenWA, venga lo que venga en el mensaje.
+    const result = claim.simulation || api.virtual_job_id
+      ? await simulateSend(claim.simulation)
+      : await sendText(api, claim.phone, claim.text);
     await rpc(db, 'wa_finish_message', {
       p_message_id: claim.message_id,
       p_outcome: result.outcome,
@@ -122,6 +131,25 @@ async function runApi(db, api, deadline, stats) {
     }
     stats[result.outcome]++;
   }
+}
+/** Imita un envío: espera la demora de respuesta (±30 %) y sortea el resultado según los porcentajes. */
+async function simulateSend(simulation) {
+  const responseMs = simulation?.response_ms ?? 0;
+  if (responseMs > 0) {
+    await sleep(Math.round(responseMs * (0.7 + Math.random() * 0.6)));
+  }
+  let roll = Math.random() * 100;
+  for (const [outcome, percent, error] of [
+    ['unconfirmed', simulation?.unconfirmed_pct, 'Simulación: OpenWA respondió 500.'],
+    ['rejected', simulation?.rejected_pct, 'Simulación: número rechazado.'],
+    ['failed', simulation?.failed_pct, 'Simulación: OpenWA respondió 429.'],
+  ]) {
+    roll -= percent ?? 0;
+    if (roll < 0) {
+      return { outcome, error };
+    }
+  }
+  return { outcome: 'sent' };
 }
 /** Envía un texto por OpenWA y clasifica la respuesta. */
 async function sendText(api, phone, text) {
@@ -168,12 +196,13 @@ async function sendText(api, phone, text) {
 // ---------------------------------------------------------------------------
 // Estado de las sesiones
 // ---------------------------------------------------------------------------
-/** Consulta `GET /api/sessions/{id}` de cada API habilitada y guarda el estado. */
+/** Consulta `GET /api/sessions/{id}` de cada API real habilitada y guarda el estado. */
 async function refreshStatuses(db, server) {
   const { data, error } = await db.database
     .from('whatsapp_apis')
     .select('id, name, session_id')
-    .eq('enabled', true);
+    .eq('enabled', true)
+    .is('virtual_job_id', null);
   if (error) {
     throw new Error(error.message);
   }
@@ -216,6 +245,14 @@ async function checkSession(api) {
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
+/** Segundos de trabajo por invocación (ajuste de la pantalla de APIs). */
+async function budgetSeconds(db) {
+  const { data, error } = await db.database.from('whatsapp_settings').select('worker_budget_seconds');
+  if (error) {
+    throw new Error(error.message);
+  }
+  return data?.[0]?.worker_budget_seconds ?? DEFAULT_BUDGET_SECONDS;
+}
 async function rpc(db, name, args) {
   const { data, error } = await db.database.rpc(name, args);
   if (error) {

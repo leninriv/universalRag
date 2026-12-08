@@ -1,0 +1,42 @@
+<div class="app-callout mb-3">
+  <mat-icon>science</mat-icon>
+  <span>Simulación: no se envía nada por WhatsApp. La cola y las esperas funcionan igual que en un envío real, a cualquier hora.</span>
+</div>
+
+<h3 class="m-0 mb-2 text-base font-semibold">Sesiones virtuales y respuestas</h3>
+<div class="grid">
+  <div class="col-12 md:col-6">
+    <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+      <mat-label>Sesiones virtuales (1 a {{ maxSessions }})</mat-label>
+      <input matInput type="number" min="1" [max]="maxSessions" step="1" [ngModel]="value().sessions" (ngModelChange)="patch({ sessions: $event })" />
+    </mat-form-field>
+  </div>
+  <div class="col-12 md:col-6">
+    <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+      <mat-label>Demora de respuesta (segundos)</mat-label>
+      <input matInput type="number" min="0" [max]="maxResponseSeconds" step="0.5" [ngModel]="value().response_ms / 1000" (ngModelChange)="setResponseSeconds($event)" />
+    </mat-form-field>
+  </div>
+  <div class="col-12 md:col-4">
+    <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+      <mat-label>Sin confirmar (%)</mat-label>
+      <input matInput type="number" min="0" max="100" [ngModel]="value().unconfirmed_pct" (ngModelChange)="patch({ unconfirmed_pct: $event })" />
+    </mat-form-field>
+  </div>
+  <div class="col-12 md:col-4">
+    <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+      <mat-label>Rechazados (%)</mat-label>
+      <input matInput type="number" min="0" max="100" [ngModel]="value().rejected_pct" (ngModelChange)="patch({ rejected_pct: $event })" />
+    </mat-form-field>
+  </div>
+  <div class="col-12 md:col-4">
+    <mat-form-field appearance="outline" class="w-full" subscriptSizing="dynamic">
+      <mat-label>Fallidos (%)</mat-label>
+      <input matInput type="number" min="0" max="100" [ngModel]="value().failed_pct" (ngModelChange)="patch({ failed_pct: $event })" />
+    </mat-form-field>
+  </div>
+</div>
+<p class="m-0 mt-2 text-sm text-color-secondary">
+  Los porcentajes se aplican a cada intento (un fallido se reintenta hasta 3 veces) y deben sumar 100 o menos; el resto queda
+  como enviado.
+</p>
