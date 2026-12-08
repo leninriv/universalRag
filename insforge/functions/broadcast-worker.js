@@ -23,7 +23,8 @@
  *     invocación sin perderse.
  *
  * Failover: si una sesión se cae, su mensaje vuelve a la cola sin gastar intento y la API queda
- * `disconnected`/`unreachable`/`failed`; las demás APIs siguen tomando mensajes.
+ * `disconnected`/`unreachable`/`failed`; las demás APIs siguen tomando mensajes. La excepción es un envío sin
+ * respuesta a tiempo: pudo salir, así que queda `unconfirmed` y no se reenvía.
  *
  * Secrets: API_KEY, INSFORGE_BASE_URL, WORKER_SECRET, OPENWA_URL y OPENWA_API_KEY (el único servidor OpenWA,
  * el mismo de `whatsapp-apis`).
@@ -164,6 +165,16 @@ async function sendText(api, phone, text) {
   }
   catch (error) {
     console.error(`broadcast-worker: no se pudo contactar OpenWA (${api.name})`, error);
+    if (error?.name === 'TimeoutError') {
+      // La petición pudo llegar y el mensaje enviarse: reencolarlo lo duplicaría. La sesión se aparta
+      // hasta que el refresco de la siguiente invocación la vea conectada.
+      return {
+        outcome: 'unconfirmed',
+        error: `OpenWA no respondió en ${SEND_TIMEOUT_MS / 1000} s: no se pudo confirmar.`,
+        apiStatus: 'unreachable',
+        apiError: 'OpenWA tardó demasiado en responder.',
+      };
+    }
     return {
       outcome: 'requeue',
       apiStatus: 'unreachable',
