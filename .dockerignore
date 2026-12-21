@@ -1,0 +1,8 @@
+.git
+.angular
+.claude
+.insforge
+.mcp.json
+.env*
+dist
+node_modules
