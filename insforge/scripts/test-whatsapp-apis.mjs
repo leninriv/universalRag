@@ -59,7 +59,17 @@ function from() {
     insert: (list) => ((op = 'insert'), (payload = list), builder),
     update: (patch) => ((op = 'update'), (payload = patch), builder),
     delete: () => ((op = 'delete'), builder),
-    eq: (column, value) => ((filter = (row) => row[column] === value), builder),
+    eq: (column, value) => {
+      const previous = filter;
+      filter = (row) => previous(row) && row[column] === value;
+      return builder;
+    },
+    // `.is(columna, null)`: las filas sin ese valor (p. ej. sesiones que no son virtuales).
+    is: (column, value) => {
+      const previous = filter;
+      filter = (row) => previous(row) && (row[column] ?? null) === value;
+      return builder;
+    },
     then: (resolve, reject) => Promise.resolve().then(run).then(resolve, reject),
   };
   return builder;

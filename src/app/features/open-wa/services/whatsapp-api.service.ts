@@ -1,13 +1,15 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
-import { Observable, map, tap } from 'rxjs';
+import { Observable, finalize, map, tap } from 'rxjs';
 
 import { API_CONFIG } from '../../../core/config/api.config';
 import { httpErrorMessage } from '../../../core/utils/http-error';
-import { WhatsappApi, WhatsappSettings } from '../models/whatsapp-api.model';
+import { KeepAliveResult, WhatsappApi, WhatsappSettings } from '../models/whatsapp-api.model';
 
 /** Edge function `whatsapp-apis`: sesiones del servidor OpenWA (listar, crear, conectar, eliminar) y ajustes. */
 export const WHATSAPP_APIS_URL = `${API_CONFIG.baseUrl}/functions/whatsapp-apis`;
+/** Edge function `session-keepalive`: las sesiones se escriben entre sí para que OpenWA no las caduque. */
+export const KEEPALIVE_URL = `${API_CONFIG.baseUrl}/functions/session-keepalive`;
 /** RPC `get_whatsapp_settings`: ritmo y franja de envío por defecto. */
 export const GET_WHATSAPP_SETTINGS_URL = `${API_CONFIG.baseUrl}/api/database/rpc/get_whatsapp_settings`;
 
@@ -31,6 +33,8 @@ export class WhatsappApiService {
   readonly loading = signal(false);
   readonly refreshing = signal(false);
   readonly loadError = signal<string | null>(null);
+  /** `true` mientras corre un keep-alive lanzado a mano. */
+  readonly keepAliveRunning = signal(false);
 
   /** Trae de OpenWA todas las sesiones del servidor (conectadas o no). Es la única fuente de la lista. */
   refresh(): void {
@@ -89,6 +93,21 @@ export class WhatsappApiService {
     return this.http.post<unknown>(WHATSAPP_APIS_URL, { action: 'delete', id }).pipe(
       tap(() => this.apisState.update((apis) => apis.filter((api) => api.id !== id))),
       map(() => undefined),
+    );
+  }
+
+  /**
+   * Lanza el keep-alive a mano: las sesiones conectadas se escriben entre sí para que OpenWA no las caduque
+   * ni WhatsApp las bloquee por inactividad. Al terminar recarga la lista y los ajustes (enfriamiento de 30 min).
+   */
+  keepAlive(): Observable<KeepAliveResult> {
+    this.keepAliveRunning.set(true);
+    return this.http.post<KeepAliveResult>(KEEPALIVE_URL, { manual: true }).pipe(
+      finalize(() => {
+        this.keepAliveRunning.set(false);
+        this.loadSettings();
+        this.refresh();
+      }),
     );
   }
 

@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 
 import { httpErrorMessage } from '../../../../core/utils/http-error';
@@ -20,7 +21,16 @@ const FALLBACK_TIME_ZONES = ['America/Guayaquil', 'America/Bogota', 'America/Lim
  */
 @Component({
   selector: 'app-send-settings-form',
-  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatProgressSpinnerModule, MatSelectModule],
+  imports: [
+    FormsModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatProgressSpinnerModule,
+    MatSelectModule,
+    MatSlideToggleModule,
+  ],
   templateUrl: './send-settings-form.component.html',
   host: { class: 'block' },
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,6 +45,8 @@ export class SendSettingsFormComponent {
   protected readonly windowEnd = signal('20:00');
   protected readonly timezone = signal('America/Guayaquil');
   protected readonly workerSeconds = signal(20);
+  protected readonly keepAliveEnabled = signal(true);
+  protected readonly keepAliveDays = signal(13);
 
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -55,6 +67,9 @@ export class SendSettingsFormComponent {
       Number.isInteger(this.workerSeconds()) &&
       this.workerSeconds() >= 5 &&
       this.workerSeconds() <= 30 &&
+      Number.isInteger(this.keepAliveDays()) &&
+      this.keepAliveDays() >= 3 &&
+      this.keepAliveDays() <= 14 &&
       this.windowStart() !== '' &&
       this.windowEnd() !== '',
   );
@@ -71,6 +86,8 @@ export class SendSettingsFormComponent {
           this.windowEnd.set(settings.window_end);
           this.timezone.set(settings.timezone);
           this.workerSeconds.set(settings.worker_budget_seconds ?? 20);
+          this.keepAliveEnabled.set(settings.keepalive_enabled ?? true);
+          this.keepAliveDays.set(settings.keepalive_after_days ?? 13);
         });
       }
     });
@@ -90,6 +107,8 @@ export class SendSettingsFormComponent {
         window_end: this.windowEnd(),
         timezone: this.timezone(),
         worker_budget_seconds: this.workerSeconds(),
+        keepalive_enabled: this.keepAliveEnabled(),
+        keepalive_after_days: this.keepAliveDays(),
       })
       .subscribe({
         next: () => {

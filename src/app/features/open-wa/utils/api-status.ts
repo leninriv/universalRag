@@ -26,6 +26,27 @@ export function apiStatusView(status: string): ApiStatusView {
   return STATUS_VIEWS[status as WhatsappApiStatus] ?? STATUS_VIEWS.unknown;
 }
 
+/** Días sin comunicación tras los que OpenWA caduca una sesión. */
+export const SESSION_EXPIRY_DAYS = 15;
+/** Espera mínima entre dos keep-alive lanzados a mano (la misma que aplica el servidor). */
+export const KEEPALIVE_COOLDOWN_MS = 30 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Días que le quedan a una sesión antes de que OpenWA la caduque (0 si ya pasó); `null` si no hay fecha válida. */
+export function daysToExpiry(lastActivityAt: string | null | undefined, now: number = Date.now()): number | null {
+  const last = lastActivityAt ? Date.parse(lastActivityAt) : NaN;
+  if (Number.isNaN(last)) {
+    return null;
+  }
+  return Math.max(0, SESSION_EXPIRY_DAYS - Math.floor((now - last) / DAY_MS));
+}
+
+/** Milisegundos que faltan para poder lanzar otro keep-alive a mano (0 = ya se puede). */
+export function keepAliveCooldownMs(manualAt: string | null | undefined, now: number = Date.now()): number {
+  const last = manualAt ? Date.parse(manualAt) : NaN;
+  return Number.isNaN(last) ? 0 : Math.max(0, last + KEEPALIVE_COOLDOWN_MS - now);
+}
+
 /** Solo una API conectada puede enviar mensajes. */
 export function canSend(status: string): boolean {
   return status === 'ready';
