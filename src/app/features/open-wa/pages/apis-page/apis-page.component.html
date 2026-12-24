@@ -22,6 +22,18 @@
               <mat-icon>refresh</mat-icon>
             }
           </button>
+          <button
+            matButton="tonal"
+            type="button"
+            [showProgress]="service.keepAliveRunning()"
+            [disabled]="!canKeepAlive()"
+            [matTooltip]="keepAliveHint()"
+            (click)="keepAlive()"
+          >
+            <mat-progress-spinner progressIndicator mode="indeterminate" diameter="20" />
+            <mat-icon>sync_alt</mat-icon>
+            Mantener activas
+          </button>
           <button matButton="filled" type="button" (click)="add()">
             <mat-icon svgIcon="whatsapp" />
             + Sesión
@@ -33,6 +45,16 @@
           <div class="app-callout app-callout-error mb-3" role="alert">
             <mat-icon>error</mat-icon>
             <span>{{ message }}</span>
+          </div>
+        }
+
+        @if (!service.loading() && service.apis().length > 0 && connectedCount() < 2) {
+          <div class="app-callout mb-3" role="status">
+            <mat-icon>info</mat-icon>
+            <span>
+              El keep-alive necesita al menos 2 sesiones conectadas: sin él, OpenWA caduca las sesiones tras
+              15 días sin comunicación.
+            </span>
           </div>
         }
 
@@ -69,10 +91,19 @@
                 </td>
               </ng-container>
 
-              <ng-container matColumnDef="checked">
-                <th mat-header-cell *matHeaderCellDef>Última comprobación</th>
+              <ng-container matColumnDef="activity">
+                <th mat-header-cell *matHeaderCellDef>Última actividad</th>
                 <td mat-cell *matCellDef="let api" class="text-color-secondary">
-                  {{ api.status_checked_at ? (api.status_checked_at | date: 'dd/MM/yyyy HH:mm:ss') : '—' }}
+                  {{ api.last_activity_at ? (api.last_activity_at | date: 'dd/MM/yyyy HH:mm') : '—' }}
+                  @if (canSend(api.status) && daysToExpiry(api.last_activity_at); as days) {
+                    <div class="text-sm">Caduca en {{ days }} {{ days === 1 ? 'día' : 'días' }} sin actividad</div>
+                  }
+                  @if (api.keepalive_last_error) {
+                    <div class="text-sm" style="color: var(--mat-sys-error)">Keep-alive: {{ api.keepalive_last_error }}</div>
+                  }
+                  @if (api.status === 'disconnected') {
+                    <div class="text-sm">Si caducó, vuelve a vincularla escaneando el QR.</div>
+                  }
                 </td>
               </ng-container>
 

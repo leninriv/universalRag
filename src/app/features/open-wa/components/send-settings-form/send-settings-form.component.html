@@ -54,6 +54,28 @@
         <mat-hint>De 5 a 30. Cuanto más tiempo, más mensajes salen por minuto.</mat-hint>
       </mat-form-field>
     </div>
+    <div class="col-12 md:col-6 flex align-items-center">
+      <mat-slide-toggle name="keepalive" [checked]="keepAliveEnabled()" (change)="keepAliveEnabled.set($event.checked)">
+        Mantener las sesiones activas (keep-alive)
+      </mat-slide-toggle>
+    </div>
+    <div class="col-12 md:col-6">
+      <mat-form-field appearance="outline" class="w-full">
+        <mat-label>Keep-alive tras (días sin actividad)</mat-label>
+        <input
+          matInput
+          name="keepalive-days"
+          type="number"
+          min="3"
+          max="14"
+          step="1"
+          [disabled]="!keepAliveEnabled()"
+          [ngModel]="keepAliveDays()"
+          (ngModelChange)="keepAliveDays.set($event)"
+        />
+        <mat-hint>De 3 a 14. OpenWA caduca las sesiones a los 15 días sin comunicación.</mat-hint>
+      </mat-form-field>
+    </div>
   </div>
 
   <div class="flex justify-content-end">

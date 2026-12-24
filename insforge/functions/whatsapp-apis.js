@@ -20,7 +20,8 @@
  *                                      espera el escaneo (`qr_ready`) incluye el QR como data URL.
  *  - update          { id, enabled }   Activa o desactiva la sesión para los envíos.
  *  - delete          { id }            Solo si NO está conectada: la elimina de OpenWA y del espejo.
- *  - update-settings { base_delay_ms?, jitter_ms?, window_start?, window_end?, timezone?, worker_budget_seconds? }
+ *  - update-settings { base_delay_ms?, jitter_ms?, window_start?, window_end?, timezone?, worker_budget_seconds?,
+ *                      keepalive_enabled?, keepalive_after_days? }
  *
  * Responde { apis } (refresh), { api } (create/update), { api, qr } (connect), { settings } o { ok }.
  * Estado de una sesión de OpenWA: ready = conectada.
@@ -42,7 +43,7 @@ const SESSION_NAME_PATTERN = /^[a-zA-Z0-9-]{3,50}$/;
 const OPENWA_TIMEOUT_MS = 10_000;
 // Arrancar una sesión levanta su motor de WhatsApp. Estado (10 s) + arranque + estado + QR < 60 s del runtime.
 const START_TIMEOUT_MS = 25_000;
-const PUBLIC_COLUMNS = 'id, name, session_id, enabled, status, phone, status_checked_at, last_error, created_at';
+const PUBLIC_COLUMNS = 'id, name, session_id, enabled, status, phone, status_checked_at, last_error, created_at, last_activity_at, keepalive_last_error';
 /** Error con un mensaje apto para mostrar al usuario. */
 class ApiError extends Error {
   httpStatus;
@@ -246,6 +247,7 @@ async function updateSettings(db, body) {
     ['base_delay_ms', 1000, 600000, 'milisegundos'],
     ['jitter_ms', 0, 600000, 'milisegundos'],
     ['worker_budget_seconds', 5, 30, 'segundos'],
+    ['keepalive_after_days', 3, 14, 'días'],
   ]) {
     if (body[field] !== undefined) {
       const value = body[field];
@@ -254,6 +256,12 @@ async function updateSettings(db, body) {
       }
       patch[field] = value;
     }
+  }
+  if (body.keepalive_enabled !== undefined) {
+    if (typeof body.keepalive_enabled !== 'boolean') {
+      throw new ApiError('`keepalive_enabled` debe ser true o false.', 400);
+    }
+    patch.keepalive_enabled = body.keepalive_enabled;
   }
   for (const field of ['window_start', 'window_end']) {
     if (body[field] !== undefined) {
